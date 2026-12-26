@@ -1728,7 +1728,7 @@ async fn check(
     }
 }
 
-// A new Quick Tunnel can be absent from the router's negative DNS cache.
+// A new Quick Tunnel can temporarily return NXDOMAIN, cached for up to a minute.
 // Only verify this session's generated Cloudflare origin. Keep TLS validation and
 // the system DNS configuration unchanged. Never send the share path to DNS.
 async fn public_probe(
@@ -1747,8 +1747,18 @@ async fn public_probe(
     {
         return None;
     }
-    for _ in 0..4 {
-        sleep(Duration::from_secs(1)).await;
+    session
+        .inner
+        .lock()
+        .phase("dns", "Aguardando a publicação do endereço no DNS");
+    for delay in [2, 3, 5, 8, 10, 12, 12, 14] {
+        sleep(Duration::from_secs(delay)).await;
+        if tokio::net::lookup_host((host, 443))
+            .await
+            .is_ok_and(|mut it| it.next().is_some())
+        {
+            return None;
+        }
         let result = client
             .get("https://cloudflare-dns.com/dns-query")
             .query(&[("name", host), ("type", "A")])
@@ -1838,9 +1848,15 @@ async fn cloud(
         .phase("checking", &format!("Verificando {base}health"));
     let monitor = async {
         session.inner.lock().status.dns_notice = false;
+        // Avoid priming a negative DNS cache immediately after reserving the URL.
+        sleep(Duration::from_secs(3)).await;
         let probe = public_probe(client, &base, session).await;
+        session
+            .inner
+            .lock()
+            .phase("checking", "Verificando o servidor pelo túnel HTTPS");
         let client = probe.as_ref().unwrap_or(client);
-        check(client, &base, 35, session).await?;
+        check(client, &base, 70, session).await?;
         session
             .inner
             .lock()

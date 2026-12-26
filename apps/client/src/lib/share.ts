@@ -37,6 +37,7 @@ export const defaults = {
 export const phases: Record<string, string> = {
   starting: "Preparando servidor",
   connecting: "Conectando ao Cloudflare",
+  dns: "Aguardando propagação do DNS",
   checking: "Verificando o link",
   online: "Compartilhamento online",
   draining: "Finalizando download",
