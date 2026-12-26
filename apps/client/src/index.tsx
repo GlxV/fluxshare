@@ -488,9 +488,6 @@ function App() {
   return (
     <div className="app">
       <header>
-        <div className="word">
-          Flux<em>Share</em>
-        </div>
         <nav>
           {tabs.map((title, i) => {
             const Icon = icons[i];

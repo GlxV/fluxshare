@@ -267,13 +267,18 @@ fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String
     let count_markup = match file_count {
         Some(1) => "<span>1 arquivo</span>".to_string(),
         Some(count) => format!("<span>{count} arquivos</span>"),
-        None => "<span>FluxShare</span>".to_string(),
+        None => String::new(),
     };
 
-    let dot_class = if danger {
-        "topbar__dot topbar__dot--danger"
+    let status = if file_count.is_some() {
+        format!(r#"<span class="topbar__dot" role="img" aria-label="{label}"></span>"#)
     } else {
-        "topbar__dot"
+        let dot_class = if danger {
+            "topbar__dot topbar__dot--danger"
+        } else {
+            "topbar__dot"
+        };
+        format!(r#"<span class="{dot_class}" aria-hidden="true"></span><span>{label}</span>"#)
     };
 
     format!(
@@ -286,8 +291,7 @@ fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String
   </div>
   <div class="topbar__status">
     {count_markup}
-    <span class="{dot_class}" aria-hidden="true"></span>
-    <span>{label}</span>
+    {status}
   </div>
 </header>"#
     )
@@ -725,6 +729,8 @@ mod tests {
         }]);
 
         assert!(html.contains("viewer__frame"));
+        assert!(html.contains(r#"aria-label="Online""#));
+        assert!(!html.contains(">Online<"));
         assert!(html.contains("/share/preview/9"));
     }
 

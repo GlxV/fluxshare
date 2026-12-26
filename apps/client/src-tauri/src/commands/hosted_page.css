@@ -185,7 +185,10 @@ audio {
 }
 .file-title,
 h1 {
-  font: italic 700 clamp(30px, 4vw, 48px)/1.08 "Barlow Condensed";
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.2;
+  font-weight: 650;
+  letter-spacing: -0.5px;
   overflow-wrap: anywhere;
   margin: 22px 0 16px;
 }
