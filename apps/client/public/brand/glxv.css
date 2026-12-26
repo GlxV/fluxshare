@@ -1,0 +1,20 @@
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("./title.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./mono.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --glxv-red: #ff344e;
+  --glxv-ink: #101015;
+  --glxv-white: #f8f1ee;
+  --glxv-purple: #a47bff;
+}

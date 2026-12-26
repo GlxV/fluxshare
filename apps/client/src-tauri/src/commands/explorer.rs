@@ -354,6 +354,18 @@ pub fn get_explorer_integration_status(
     settings: tauri::State<'_, SettingsManager>,
 ) -> Result<ExplorerIntegrationStatus, String> {
     let desired_enabled = desired_enabled(&settings)?;
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("FLUXSHARE_DATA_DIR").is_some() {
+        return Ok(ExplorerIntegrationStatus {
+            supported: false,
+            enabled: false,
+            desired_enabled,
+            menu_label: MENU_LABEL.into(),
+            command: None,
+            icon: None,
+            note: None,
+        });
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -392,6 +404,9 @@ pub fn set_explorer_context_menu_enabled(
     settings: tauri::State<'_, SettingsManager>,
     enabled: bool,
 ) -> Result<ExplorerIntegrationStatus, String> {
+    if std::env::var_os("FLUXSHARE_DATA_DIR").is_some() {
+        return Err("Perfil isolado".into());
+    }
     #[cfg(target_os = "windows")]
     {
         let executable = current_executable()?;
@@ -408,57 +423,17 @@ pub fn set_explorer_context_menu_enabled(
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use std::path::PathBuf;
 
-    use super::{
-        command_value, delete_registry_registration, icon_value, read_registry_status,
-        write_registry_registration,
-    };
+    use super::{command_value, icon_value};
 
     #[test]
-    fn builds_context_menu_command_with_flag_and_placeholder() {
-        let launcher =
-            PathBuf::from(r"C:\Users\Example\AppData\Local\FluxShare\shell\explorer-share.vbs");
+    fn builds_command_without_touching_registry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let launcher = tmp.path().join("example with spaces.vbs");
         let command = command_value(&launcher);
-        assert!(command.eq_ignore_ascii_case(
-            r#""C:\Windows\System32\wscript.exe" //B //Nologo "C:\Users\Example\AppData\Local\FluxShare\shell\explorer-share.vbs" "%1""#
-        ));
-    }
-
-    #[test]
-    fn builds_context_menu_icon_for_current_executable() {
-        let icon_path =
-            PathBuf::from(r"C:\Users\Example\AppData\Local\FluxShare\shell\fluxshare-context.ico");
-        let icon = icon_value(&icon_path);
-        assert_eq!(
-            icon,
-            r#""C:\Users\Example\AppData\Local\FluxShare\shell\fluxshare-context.ico""#
-        );
-    }
-
-    #[test]
-    fn writes_and_reads_registry_registration() {
-        let executable = PathBuf::from(r"C:\Program Files\FluxShare\FluxShare.exe");
-        let _ = delete_registry_registration();
-        write_registry_registration(&executable).expect("registration should be written");
-
-        let registration =
-            read_registry_status(&executable).expect("registration should be readable");
-        assert!(registration.enabled);
-        assert!(registration
-            .command
-            .as_deref()
-            .map(|value| {
-                value.eq_ignore_ascii_case(
-                    r#""C:\Windows\System32\wscript.exe" //B //Nologo "C:\Users\Example\AppData\Local\FluxShare\shell\explorer-share.vbs" "%1""#
-                )
-            })
-            .unwrap_or(false));
-        assert_eq!(
-            registration.icon.as_deref(),
-            Some(r#""C:\Users\Example\AppData\Local\FluxShare\shell\fluxshare-context.ico""#)
-        );
-
-        delete_registry_registration().expect("registration should be removed");
+        assert!(command.contains(&format!("\"{}\" \"%1\"", launcher.display())));
+        assert!(command.contains("//B //Nologo"));
+        assert_eq!(icon_value(&launcher), format!("\"{}\"", launcher.display()));
+        assert!(super::launcher_script_value(&launcher).contains(super::EXPLORER_SHARE_FLAG));
     }
 }

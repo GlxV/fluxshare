@@ -115,22 +115,22 @@ fn classify_file(name: &str) -> HostedFileKind {
 
 fn kind_label(kind: HostedFileKind) -> &'static str {
     match kind {
-        HostedFileKind::Image => "Image",
-        HostedFileKind::Video => "Video",
-        HostedFileKind::Audio => "Audio",
+        HostedFileKind::Image => "Imagem",
+        HostedFileKind::Video => "Vídeo",
+        HostedFileKind::Audio => "Áudio",
         HostedFileKind::Pdf => "PDF",
-        HostedFileKind::Archive => "Archive",
-        HostedFileKind::Document => "Document",
-        HostedFileKind::Code => "Code",
-        HostedFileKind::File => "File",
+        HostedFileKind::Archive => "Compactado",
+        HostedFileKind::Document => "Documento",
+        HostedFileKind::Code => "Código",
+        HostedFileKind::File => "Arquivo",
     }
 }
 
 fn preview_button_label(kind: PreviewKind) -> &'static str {
     match kind {
-        PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio => "Open preview",
-        PreviewKind::Pdf => "Open PDF",
-        PreviewKind::Text(_) | PreviewKind::Docx => "Open reading view",
+        PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio => "Abrir prévia",
+        PreviewKind::Pdf => "Abrir PDF",
+        PreviewKind::Text(_) | PreviewKind::Docx => "Abrir leitura",
     }
 }
 
@@ -139,8 +139,8 @@ fn render_support_label(kind: Option<PreviewKind>) -> &'static str {
         Some(PreviewKind::Pdf) => "PDF preview",
         Some(PreviewKind::Text(_)) => "Text preview",
         Some(PreviewKind::Docx) => "DOCX preview",
-        Some(_) => "Inline preview",
-        None => "Download only",
+        Some(_) => "Prévia integrada",
+        None => "Somente download",
     }
 }
 
@@ -225,12 +225,12 @@ fn render_page_shell(title: &str, topbar: &str, body: &str) -> String {
     let safe_title = escape_html(title);
     format!(
         r##"<!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{safe_title} · FluxShare</title>
-    <style>{HOSTED_PAGE_STYLES}</style>
+    <link rel="stylesheet" href="/brand/glxv.css"><style>{HOSTED_PAGE_STYLES}</style>
   </head>
   <body>
     <div class="page">
@@ -249,12 +249,12 @@ fn render_preview_shell(title: &str, body: &str) -> String {
     let safe_title = escape_html(title);
     format!(
         r##"<!DOCTYPE html>
-<html lang="en">
+<html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{safe_title} · FluxShare Preview</title>
-    <style>{HOSTED_PAGE_STYLES}</style>
+    <link rel="stylesheet" href="/brand/glxv.css"><style>{HOSTED_PAGE_STYLES}</style>
   </head>
   <body class="preview-frame-body">
     {body}
@@ -265,9 +265,9 @@ fn render_preview_shell(title: &str, body: &str) -> String {
 
 fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String {
     let count_markup = match file_count {
-        Some(1) => "<span>1 file</span>".to_string(),
-        Some(count) => format!("<span>{count} files</span>"),
-        None => "<span>FluxShare link</span>".to_string(),
+        Some(1) => "<span>1 arquivo</span>".to_string(),
+        Some(count) => format!("<span>{count} arquivos</span>"),
+        None => "<span>FluxShare</span>".to_string(),
     };
 
     let dot_class = if danger {
@@ -279,10 +279,10 @@ fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String
     format!(
         r#"<header class="topbar">
   <div class="brand">
-    <div class="brand__mark" aria-hidden="true"></div>
+    <img class="brand__mark" src="/brand/gato.svg" alt="GLXV">
     <div class="brand__text">
       <div class="brand__name">FluxShare</div>
-      <div class="brand__subtle">Direct file share</div>
+      <div class="brand__subtle">POR GLXV</div>
     </div>
   </div>
   <div class="topbar__status">
@@ -301,8 +301,8 @@ fn render_placeholder(file: &HostedPageFile) -> String {
     format!(
         r#"<div class="viewer__placeholder">
   <div class="viewer__placeholder-icon">{badge}</div>
-  <div class="viewer__placeholder-title">No inline preview available</div>
-  <div class="viewer__placeholder-copy">This {label} stays downloadable, but FluxShare does not expose a safe inline renderer for it yet.</div>
+  <div class="viewer__placeholder-title">Prévia indisponível</div>
+  <div class="viewer__placeholder-copy">Baixe o arquivo para abrir no seu dispositivo. · {label}</div>
 </div>"#
     )
 }
@@ -311,7 +311,7 @@ fn render_audio_preview(raw_preview_url: &str) -> String {
     format!(
         r#"<div class="viewer__audio">
   <div class="viewer__audio-art" aria-hidden="true">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Audio">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Áudio">
       <path d="M6 18V9a1 1 0 0 1 .76-.97l9-2.25A1 1 0 0 1 17 6.75V15" />
       <circle cx="8" cy="18" r="2.5" />
       <circle cx="17" cy="15" r="2.5" />
@@ -355,12 +355,16 @@ fn render_viewer(file: &HostedPageFile) -> String {
     )
 }
 
-fn render_sidebar(file: &HostedPageFile) -> String {
+fn render_sidebar(file: &HostedPageFile, limited: bool) -> String {
     let safe_name = escape_html(&file.name);
     let size_label = format_file_size(file.size);
     let type_label = kind_label(classify_file(&file.name));
     let ext_label = extension_badge(&file.name);
-    let preview = preview_kind(&file.name);
+    let preview = if limited {
+        None
+    } else {
+        preview_kind(&file.name)
+    };
     let download_url = format!("{}/download/{}", file.base_path, file.id);
     let preview_url = format!("{}/preview/{}", file.base_path, file.id);
     let preview_support = render_support_label(preview);
@@ -370,7 +374,7 @@ fn render_sidebar(file: &HostedPageFile) -> String {
             preview_button_label(kind)
         ),
         None => {
-            r#"<button class="button button--secondary" type="button" data-copy-current="url">Copy link</button>"#
+            r#"<button class="button button--secondary" type="button" data-copy-current="url">Copiar link</button>"#
                 .to_string()
         }
     };
@@ -381,7 +385,7 @@ fn render_sidebar(file: &HostedPageFile) -> String {
     <div class="sidebar__lead">
       <div class="file-icon" aria-hidden="true">{ext_label}</div>
       <div class="title-tools">
-        <button class="utility-button" type="button" data-copy="{safe_name}">Copy name</button>
+        <button class="utility-button" type="button" data-copy="{safe_name}">Copiar nome</button>
       </div>
     </div>
 
@@ -390,37 +394,37 @@ fn render_sidebar(file: &HostedPageFile) -> String {
     <div class="meta-row" aria-label="File details">
       <span class="meta-row__item">{type_label}</span>
       <span class="meta-row__item">{size_label}</span>
-      <span class="meta-row__item status-inline">Available now</span>
+      <span class="meta-row__item status-inline">Disponível</span>
     </div>
   </div>
 
   <div class="actions">
     <div class="action-row">
-      <a class="button button--primary" href="{download_url}" download="{safe_name}">Download file</a>
+      <a class="button button--primary" href="{download_url}" download="{safe_name}">Baixar arquivo</a>
       {secondary_action}
     </div>
     <div class="utility-row">
-      <button class="utility-button" type="button" data-copy-path="{download_url}">Copy download link</button>
+      <button class="utility-button" type="button" data-copy-path="{download_url}">Copiar link direto</button>
     </div>
   </div>
 
   <details class="details">
-    <summary>Technical details</summary>
+    <summary>Detalhes técnicos</summary>
     <div class="detail-grid">
       <div>
-        <span class="detail-label">Format</span>
+        <span class="detail-label">Formato</span>
         <span class="detail-value">{ext_label}</span>
       </div>
       <div>
-        <span class="detail-label">Type</span>
+        <span class="detail-label">Tipo</span>
         <span class="detail-value">{type_label}</span>
       </div>
       <div>
-        <span class="detail-label">Size</span>
+        <span class="detail-label">Tamanho</span>
         <span class="detail-value">{size_label}</span>
       </div>
       <div>
-        <span class="detail-label">Preview</span>
+        <span class="detail-label">Prévia</span>
         <span class="detail-value">{preview_support}</span>
       </div>
     </div>
@@ -447,7 +451,7 @@ fn render_file_list(files: &[HostedPageFile]) -> String {
     <div class="file-list__item-title" title="{safe_name}">{safe_name}</div>
     <div class="file-list__item-meta">{size}</div>
   </div>
-  <a class="file-list__item-link" href="{base_path}/download/{id}" download="{safe_name}">Download</a>
+  <a class="file-list__item-link" href="{base_path}/download/{id}" download="{safe_name}">Baixar</a>
 </div>"#,
             base_path = file.base_path,
             id = file.id
@@ -457,8 +461,8 @@ fn render_file_list(files: &[HostedPageFile]) -> String {
     format!(
         r#"<section class="file-list">
   <div class="file-list__head">
-    <div class="file-list__title">More files in this share</div>
-    <div class="file-list__copy">{count} additional items</div>
+    <div class="file-list__title">Outros arquivos</div>
+    <div class="file-list__copy">{count} adicionais</div>
   </div>
   <div class="file-list__items">{items}</div>
 </section>"#,
@@ -633,7 +637,11 @@ pub fn render_status_page(title: &str, description: &str, danger: bool) -> Strin
     render_page_shell(title, &topbar, &body)
 }
 
-pub fn render_index_page(files: &[HostedPageFile]) -> String {
+#[cfg(test)]
+fn render_index_page(files: &[HostedPageFile]) -> String {
+    render_files(files, false)
+}
+pub fn render_files(files: &[HostedPageFile], limited: bool) -> String {
     if files.is_empty() {
         return render_status_page(
             "No files available",
@@ -644,15 +652,19 @@ pub fn render_index_page(files: &[HostedPageFile]) -> String {
 
     let primary = &files[0];
     let title = primary.name.clone();
-    let topbar = render_topbar(Some(files.len()), "Available", false);
+    let topbar = render_topbar(Some(files.len()), "Online", false);
     let body = format!(
         r#"<main class="layout">
   {}
   {}
 </main>
 {}"#,
-        render_viewer(primary),
-        render_sidebar(primary),
+        if limited {
+            r#"<section class="viewer"><div class="viewer__placeholder"><img width="110" src="/brand/gato.svg" alt=""/><div class="viewer__placeholder-title">Download limitado</div><div class="viewer__placeholder-copy">A prévia fica desativada para respeitar o limite de downloads.</div></div></section>"#.into()
+        } else {
+            render_viewer(primary)
+        },
+        render_sidebar(primary, limited),
         render_file_list(files)
     );
 
@@ -717,9 +729,9 @@ mod tests {
             base_path: "/share".to_string(),
         }]);
 
-        assert!(html.contains("Download file"));
-        assert!(html.contains("Copy name"));
-        assert!(!html.contains("No inline preview available"));
+        assert!(html.contains("Baixar arquivo"));
+        assert!(html.contains("Copiar nome"));
+        assert!(!html.contains("Prévia indisponível"));
     }
 
     #[test]
@@ -754,4 +766,19 @@ mod tests {
 
         assert!(html.contains("/share-abc/download/11"));
     }
+}
+
+pub fn login(path: &str, failed: bool) -> String {
+    let note = if failed {
+        "Senha incorreta. Tente novamente."
+    } else {
+        "Peça a senha a quem compartilhou este link."
+    };
+    render_page_shell(
+        "Acesso protegido",
+        &render_topbar(None, "Protegido", false),
+        &format!(
+            r#"<main class="status-layout"><form method="post" action="{path}" class="status-card"><img width="86" src="/brand/gato.svg" alt=""><h1>Arquivo protegido</h1><p>{note}</p><input name="password" autofocus type="password" aria-label="Senha" required placeholder="Senha"><button class="button button--primary">Acessar arquivos</button></form></main>"#
+        ),
+    )
 }

@@ -2,15 +2,17 @@
   "$schema": "https://schema.tauri.app/config/1",
   "package": {
     "productName": "FluxShare",
-    "version": "2.1.0"
+    "version": "3.0.0"
   },
   "tauri": {
     "windows": [
       {
         "title": "FluxShare",
         "fullscreen": false,
-        "width": 1280,
-        "height": 720
+        "width": 970,
+        "height": 720,
+        "minWidth": 560,
+        "minHeight": 540
       }
     ],
     "allowlist": {
@@ -19,18 +21,27 @@
         "all": false,
         "open": true
       },
-      "fs": {
-        "all": false,
-        "removeFile": true,
-        "scope": [
-          "**/fluxshare-archives/**",
-          "**/fluxshare-transfer-temp/**"
-        ]
-      },
       "shell": {
         "all": false,
         "open": true
+      },
+      "notification": {
+        "all": true
       }
+    },
+    "bundle": {
+      "active": true,
+      "identifier": "com.glxv.fluxshare",
+      "targets": [
+        "nsis"
+      ],
+      "icon": [
+        "icons/icon.ico",
+        "icons/icon.png"
+      ]
+    },
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' https://api.github.com ipc: https://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "build": {

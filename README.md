@@ -1,96 +1,44 @@
-# FluxShare 2.1
+# FluxShare 3.0
 
-FluxShare 2.1 e um app desktop para compartilhamento rapido de arquivos com foco oficial em Windows. A release estavel desta fase prioriza Windows 10 e Windows 11, com UX, integracoes de shell e fluxo de distribuicao pensados primeiro para esse ambiente.
+Aplicativo Windows da GLXV para compartilhar arquivos e pastas por link. O destinatário usa o navegador. A versão 3 remove as salas P2P, WebRTC, QUIC do app e o servidor de sinalização.
 
-O projeto continua sendo um monorepo com `pnpm`, mas a narrativa da release agora e simples: o produto principal e o app Windows.
+## Uso
 
-## Escopo da release estavel
+1. Escolha arquivos, selecione uma pasta ou arraste itens para a janela. Cada pasta vira um ZIP temporário. Reserve espaço local para os arquivos preparados.
+2. Escolha Internet ou Rede local. Em Internet, instale o cloudflared no PATH. Rede local usa HTTP no IPv4 privado da rota padrão, sem criptografia. Use apenas redes confiáveis e verifique o firewall. Uma VPN pode mudar a rota.
+3. Em Acesso e limites, escolha senha opcional, prazo em minutos, número de downloads ou velocidade total de upload em KiB/s. Vazio ou zero desativa o limite. As preferências ficam no dispositivo. A senha vale para a seleção atual e não vai para o histórico.
+4. Clique em Criar link. O link e o QR aparecem após verificação. Mantenha o app aberto até o fim. Compartilhe a senha por outro canal.
+5. Encerre pelo painel. O app interrompe o servidor e o processo cloudflared da sessão. Depois de uma reconexão o link pode mudar.
 
-- Plataforma oficial: Windows 10/11
-- Fluxo principal: `Send File`, `P2P` e `Settings`
-- Compartilhamento: envio rapido local, P2P e link publico via tunel
-- Integracoes nativas: menu de contexto do Explorer e empacotamento desktop
+## O que os indicadores medem
 
-Linux e macOS nao foram removidos do codigo, mas nao sao o foco oficial da release 2.1. Eles devem ser tratados como caminhos experimentais ou de adaptacao manual.
+- Acessos contam carregamentos da página, inclusive recargas. Não identificam pessoas.
+- Tráfego inclui bytes dos downloads e prévias transmitidas em fluxo, inclusive repetições. Não mede cabeçalhos ou todo o tráfego do computador.
+- Envio concluído significa que o servidor entregou os bytes à camada HTTP. O navegador pode ainda estar salvando. Salvar como, quando disponível, envia uma confirmação após fechar a gravação. É um aviso do navegador, sem garantia independente de conservação do arquivo.
+- Downloads nativos aceitam HTTP Range. A retomada depende do cliente, do mesmo endereço com ticket e da sessão ativa. Repetir um clique inicia outro download. O servidor soma trechos sem duplicar sobreposições de um mesmo ticket. O painel retém até 200 transferências recentes.
+- Cada arquivo conta separadamente. Para entregar um conjunto com limite de um download, use uma pasta. Com limite ativo, a prévia é desativada. O servidor reserva vagas durante o envio e bloqueia novos downloads ao esgotar o limite. Aguarda seis segundos para confirmações antes de finalizar.
+- O tempo começa na primeira verificação bem-sucedida. O modo Internet consulta a origem local e a pública. Em caso de falha de resolução do domínio recém-criado, pode consultar o DNS HTTPS da Cloudflare para esse hostname, sem incluir o caminho privado. Não modifica o DNS do sistema.
+- O histórico local guarda até 100 sessões com nomes, horários e totais. As notificações são opcionais. O menu do Explorer prepara a seleção e aguarda o comando para criar o link.
 
-## Destaques do FluxShare 2.1
+## Desenvolvimento
 
-- Importacao mais robusta para arquivos pesados, com feedback real e menos sensacao de travamento
-- Fluxo de tunel mais consistente, com estados mais confiaveis e validacao de disponibilidade
-- Pagina publica de arquivo redesenhada, com preview inline mais rico
-- UI do app refinada, com tema modular, presets adicionais e melhor consistencia entre abas
-- Integracao opcional com o menu de contexto do Windows Explorer
-
-## Requisitos para desenvolvimento
-
-### Windows
-
-- Windows 10 ou Windows 11
-- Node.js 20+
-- `pnpm` 8+
-- Rust toolchain estavel
-- Microsoft WebView2 Runtime
-- `cloudflared` no `PATH` se voce quiser testar compartilhamento via tunel publico
-
-### Instalar dependencias
+Windows 10 ou 11 x64, WebView2, ferramentas C++ MSVC, Rust estável, Node 22.12+ e pnpm 8.15.4.
 
 ```powershell
-pnpm install
-```
-
-## Rodando o app
-
-### App desktop
-
-```powershell
+pnpm install --frozen-lockfile
 pnpm tauri:dev
 ```
 
-### Servidor de sinalizacao P2P
-
-Se voce quiser validar a parte de sinalizacao localmente:
+## Validação e pacote
 
 ```powershell
-pnpm signaling:dev
-```
-
-## Gerando a release Windows
-
-```powershell
+pnpm build
+pnpm -C apps/client test
+cargo test --locked --release --manifest-path apps/client/src-tauri/Cargo.toml
+pnpm audit
 pnpm tauri:build
 ```
 
-Os artefatos de release do Tauri ficam dentro de `apps/client/src-tauri/target/release/` e `apps/client/src-tauri/target/release/bundle/`.
+## Licença
 
-## Linux e macOS: estado atual
-
-Linux e macOS continuam possiveis para experimentacao, mas nao fazem parte da superficie oficialmente estabilizada no FluxShare 2.1.
-
-Se voce quiser tentar rodar nesses sistemas:
-
-- instale as dependencias nativas do Tauri para o seu SO
-- valide manualmente o pipeline de build desktop
-- adapte as integracoes especificas de Windows, como Explorer/context menu
-- revise caminhos, permissao de arquivos e comportamento do tunel no ambiente alvo
-
-Em outras palavras: o core do app pode ser reaproveitado, mas a release estavel atual nao promete o mesmo nivel de acabamento fora do Windows.
-
-## Estrutura do monorepo
-
-- `apps/client`: app desktop Tauri + frontend React
-- `apps/client/src-tauri`: backend Rust, empacotamento e integracoes nativas
-- `apps/signaling-server`: servidor de sinalizacao usado no fluxo P2P
-
-## Comandos uteis
-
-```powershell
-pnpm install
-pnpm tauri:dev
-pnpm tauri:build
-pnpm signaling:dev
-pnpm signaling:build
-```
-
-## Licenca
-
-FluxShare esta licenciado sob `GPL-3.0-or-later`. Veja [LICENSE](LICENSE).
+O FluxShare é distribuído sob a [GPL-3.0-or-later](LICENSE). As fontes incluem suas [respectivas licenças](apps/client/public/brand).

@@ -1,12 +1,12 @@
 use axum::body::Body;
 use std::fs;
-use std::io::{BufRead, BufReader, Cursor, Read, SeekFrom};
-use std::net::TcpListener;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::io::{Cursor, Read, SeekFrom};
+
+use std::net::{Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
-use std::thread::JoinHandle as ThreadJoinHandle;
+
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -23,34 +23,21 @@ use rand::{distributions::Alphanumeric, Rng};
 use reqwest::redirect::Policy;
 use roxmltree::Document;
 use serde::Serialize;
-use tauri::Manager;
-use tokio::sync::oneshot;
+
 use tokio::time::sleep;
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
 };
-use tokio_util::io::ReaderStream;
+
 use which::which;
 use zip::ZipArchive;
 
 use super::hosted_page::{
-    content_type_for_name, format_file_size, preview_kind, render_index_page,
-    render_preview_document_page, render_preview_state_page, render_status_page, HostedPageFile,
-    HostedPreviewDocument, PreviewDocumentBody, PreviewKind, PreviewTextTone, TextPreviewKind,
+    content_type_for_name, format_file_size, preview_kind, render_preview_document_page,
+    render_preview_state_page, render_status_page, HostedPageFile, HostedPreviewDocument,
+    PreviewDocumentBody, PreviewKind, PreviewTextTone, TextPreviewKind,
 };
-use super::files::is_managed_transfer_temp_path;
-
-const EVENT_TUNNEL_LOG: &str = "fluxshare://tunnel-log";
-const EVENT_TUNNEL_STATUS: &str = "fluxshare://tunnel-status";
-const EVENT_TUNNEL_STOPPED: &str = "tunnel:stopped";
-const URL_DETECTION_TIMEOUT: Duration = Duration::from_secs(20);
-const FAST_READY_TIMEOUT: Duration = Duration::from_secs(3);
-const HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(25);
-const HEALTH_CHECK_INTERVAL: Duration = Duration::from_millis(800);
-const PUBLIC_READY_TIMEOUT: Duration = Duration::from_secs(60);
-const RECONNECT_DELAY: Duration = Duration::from_secs(2);
-const MAX_RECONNECT_ATTEMPTS: u8 = 1;
 const TEXT_PREVIEW_MAX_BYTES: u64 = 256 * 1024;
 const TEXT_PREVIEW_MAX_CHARS: usize = 80_000;
 const CSV_PREVIEW_MAX_ROWS: usize = 40;
@@ -98,111 +85,10 @@ struct HostedFile {
     modified_at_ms: Option<u64>,
 }
 
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct HostedFileSummary {
-    pub id: u64,
-    pub name: String,
-    pub size: u64,
-}
-
 #[derive(Clone)]
 struct ServerState {
     manager: TunnelManager,
 }
-
-pub(super) struct TunnelState {
-    child: Option<Child>,
-    public_base_url: Option<String>,
-    url: Option<String>,
-    local_url: Option<String>,
-    log_handles: Vec<ThreadJoinHandle<()>>,
-    server_handle: Option<tauri::async_runtime::JoinHandle<()>>,
-    server_shutdown: Option<oneshot::Sender<()>>,
-    server_port: Option<u16>,
-    exit_monitor: Option<tauri::async_runtime::JoinHandle<()>>,
-    files: Vec<HostedFile>,
-    next_file_id: u64,
-    share_id: Option<String>,
-    phase: String,
-    message: Option<String>,
-    public_ready: bool,
-    local_ready: bool,
-    provider: Option<String>,
-    last_error: Option<String>,
-    desired_tunnel: bool,
-    reconnect_attempts: u8,
-    last_checked_at: Option<u64>,
-}
-
-impl Default for TunnelState {
-    fn default() -> Self {
-        Self {
-            child: None,
-            public_base_url: None,
-            url: None,
-            local_url: None,
-            log_handles: Vec::new(),
-            server_handle: None,
-            server_shutdown: None,
-            server_port: None,
-            exit_monitor: None,
-            files: Vec::new(),
-            next_file_id: 0,
-            share_id: None,
-            phase: "stopped".to_string(),
-            message: None,
-            public_ready: false,
-            local_ready: false,
-            provider: None,
-            last_error: None,
-            desired_tunnel: false,
-            reconnect_attempts: 0,
-            last_checked_at: None,
-        }
-    }
-}
-
-#[derive(Default, Clone)]
-pub struct TunnelManager {
-    pub(super) inner: Arc<Mutex<TunnelState>>,
-}
-
-#[derive(Serialize, Clone)]
-pub struct TunnelInfo {
-    pub public_url: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct TunnelStatus {
-    pub running: bool,
-    pub url: Option<String>,
-    pub local_url: Option<String>,
-    pub local_port: Option<u16>,
-    pub hosted_files: Vec<HostedFileSummary>,
-    pub phase: String,
-    pub message: Option<String>,
-    pub public_ready: bool,
-    pub local_ready: bool,
-    pub provider: Option<String>,
-    pub last_error: Option<String>,
-    pub last_checked_at: Option<u64>,
-}
-
-#[derive(Serialize, Clone)]
-struct TunnelLogPayload {
-    line: String,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ProbeResult {
-    pub ok: bool,
-    pub status_code: Option<u16>,
-    pub message: String,
-}
-
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -224,116 +110,6 @@ fn metadata_modified_ms(metadata: &fs::Metadata) -> Option<u64> {
         .ok()
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as u64)
-}
-
-fn compose_share_url(base_url: &str, share_id: Option<&str>) -> String {
-    let trimmed = base_url.trim_end_matches('/');
-    match share_id {
-        Some(share_id) if !share_id.is_empty() => format!("{trimmed}/{share_id}/"),
-        _ => format!("{trimmed}/"),
-    }
-}
-
-fn refresh_exposed_urls(state: &mut TunnelState) {
-    state.local_url = state
-        .server_port
-        .map(|port| compose_share_url(&format!("http://127.0.0.1:{port}"), state.share_id.as_deref()));
-    state.url = state
-        .public_base_url
-        .as_ref()
-        .map(|base_url| compose_share_url(base_url, state.share_id.as_deref()));
-}
-
-fn archive_cache_root(app: &tauri::AppHandle) -> PathBuf {
-    app.path_resolver()
-        .app_cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("fluxshare-archives")
-}
-
-fn is_managed_host_artifact(app: &tauri::AppHandle, path: &PathBuf) -> bool {
-    is_managed_transfer_temp_path(app, path) || path.starts_with(archive_cache_root(app))
-}
-
-fn cleanup_hosted_artifacts(app: &tauri::AppHandle, files: &[HostedFile]) {
-    for file in files {
-        if is_managed_host_artifact(app, &file.path) && file.path.exists() {
-            let _ = fs::remove_file(&file.path);
-        }
-    }
-}
-
-fn set_phase(state: &mut TunnelState, phase: &str, message: Option<String>) {
-    state.phase = phase.to_string();
-    state.message = message;
-    state.last_checked_at = Some(now_ms());
-}
-
-fn emit_log(app: &tauri::AppHandle, line: &str) {
-    let _ = app.emit_all(
-        EVENT_TUNNEL_LOG,
-        TunnelLogPayload {
-            line: line.to_string(),
-        },
-    );
-}
-
-fn summarize_files(files: &[HostedFile]) -> Vec<HostedFileSummary> {
-    files
-        .iter()
-        .map(|file| HostedFileSummary {
-            id: file.id,
-            name: file.name.clone(),
-            size: file.size,
-        })
-        .collect()
-}
-
-fn summarize_state(state: &TunnelState) -> TunnelStatus {
-    TunnelStatus {
-        running: state.child.is_some(),
-        url: state.url.clone(),
-        local_url: state.local_url.clone(),
-        local_port: state.server_port,
-        hosted_files: summarize_files(&state.files),
-        phase: state.phase.clone(),
-        message: state.message.clone(),
-        public_ready: state.public_ready,
-        local_ready: state.local_ready,
-        provider: state.provider.clone(),
-        last_error: state.last_error.clone(),
-        last_checked_at: state.last_checked_at,
-    }
-}
-
-fn emit_status(app: &tauri::AppHandle, manager: &TunnelManager) {
-    let payload = {
-        let state = manager.inner.lock();
-        summarize_state(&state)
-    };
-    let _ = app.emit_all(EVENT_TUNNEL_STATUS, payload);
-}
-
-fn emit_tunnel_stopped(app: &tauri::AppHandle, code: Option<i32>) -> i32 {
-    let resolved = code.unwrap_or(-1);
-    tracing::info!(code = resolved, "cloudflare_tunnel_exited");
-    let _ = app.emit_all(EVENT_TUNNEL_STOPPED, resolved);
-    resolved
-}
-
-fn cleanup_finished(state: &mut TunnelState) {
-    if state.exit_monitor.is_some() {
-        return;
-    }
-    if let Some(child) = state.child.as_mut() {
-        if let Ok(Some(_)) = child.try_wait() {
-            state.child = None;
-            state.public_base_url = None;
-            state.url = None;
-            refresh_exposed_urls(state);
-            state.public_ready = false;
-        }
-    }
 }
 
 fn ascii_filename_fallback(name: &str) -> String {
@@ -362,7 +138,9 @@ fn share_base_path(share_id: &str) -> String {
 
 fn hosted_file_matches_snapshot(file: &HostedFile) -> bool {
     match fs::metadata(&file.path) {
-        Ok(metadata) => metadata.len() == file.size && metadata_modified_ms(&metadata) == file.modified_at_ms,
+        Ok(metadata) => {
+            metadata.len() == file.size && metadata_modified_ms(&metadata) == file.modified_at_ms
+        }
         Err(_) => false,
     }
 }
@@ -404,12 +182,16 @@ fn resolve_hosted_file(
 async fn index_handler(
     State(state): State<ServerState>,
     AxumPath(share_id): AxumPath<String>,
+    method: axum::http::Method,
 ) -> Response {
     match resolve_hosted_file(&state.manager, &share_id, None) {
         Ok(None) => {
             let base_path = share_base_path(&share_id);
             let files = {
-                let state_guard = state.manager.inner.lock();
+                let mut state_guard = state.manager.inner.lock();
+                if method == axum::http::Method::GET {
+                    state_guard.status.views += 1;
+                }
                 state_guard
                     .files
                     .iter()
@@ -422,7 +204,11 @@ async fn index_handler(
                     })
                     .collect::<Vec<_>>()
             };
-            html_response(StatusCode::OK, render_index_page(&files))
+            let limited = state.manager.inner.lock().options.limit > 0;
+            html_response(
+                StatusCode::OK,
+                super::hosted_page::render_files(&files, limited),
+            )
         }
         _ => html_response(
             StatusCode::NOT_FOUND,
@@ -461,7 +247,8 @@ fn parse_range_header(value: &str, total_size: u64) -> Result<Option<(u64, u64)>
     } else {
         end_str.parse().map_err(|_| ())?
     };
-    if start > end || end >= total_size {
+    let end = end.min(total_size - 1);
+    if start > end {
         return Err(());
     }
     Ok(Some((start, end)))
@@ -491,6 +278,8 @@ async fn serve_hosted_file(
     file: HostedFile,
     headers: HeaderMap,
     disposition: FileDisposition,
+    manager: TunnelManager,
+    method: axum::http::Method,
 ) -> Result<Response, StatusCode> {
     let mut handle = File::open(&file.path)
         .await
@@ -532,8 +321,20 @@ async fn serve_hosted_file(
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
 
-    let stream = ReaderStream::new(handle.take(bytes_to_read));
-    let mut response = Response::new(Body::from_stream(stream));
+    let body = if method == axum::http::Method::HEAD {
+        Body::empty()
+    } else {
+        metered_body(
+            manager,
+            handle,
+            &file,
+            start,
+            bytes_to_read,
+            &headers,
+            disposition,
+        )?
+    };
+    let mut response = Response::new(body);
     *response.status_mut() = status;
 
     if let Ok(value) = HeaderValue::from_str(&bytes_to_read.to_string()) {
@@ -597,11 +398,11 @@ struct DocxPreviewData {
 
 fn preview_kind_label(kind: PreviewKind) -> &'static str {
     match kind {
-        PreviewKind::Image => "Image preview",
-        PreviewKind::Video => "Video preview",
-        PreviewKind::Audio => "Audio preview",
+        PreviewKind::Image => "Imagem",
+        PreviewKind::Video => "Vídeo",
+        PreviewKind::Audio => "Áudio",
         PreviewKind::Pdf => "PDF preview",
-        PreviewKind::Text(TextPreviewKind::Plain) => "Text preview",
+        PreviewKind::Text(TextPreviewKind::Plain) => "Prévia de texto",
         PreviewKind::Text(TextPreviewKind::Json) => "JSON preview",
         PreviewKind::Text(TextPreviewKind::Csv) => "CSV preview",
         PreviewKind::Text(TextPreviewKind::Markdown) => "Markdown preview",
@@ -611,10 +412,7 @@ fn preview_kind_label(kind: PreviewKind) -> &'static str {
 
 fn preview_summary(kind_label: &str, file_size: u64, truncated: bool) -> String {
     if truncated {
-        format!(
-            "{kind_label} - excerpt from {}",
-            format_file_size(file_size)
-        )
+        format!("{kind_label} · trecho de {}", format_file_size(file_size))
     } else {
         format!("{kind_label} - {}", format_file_size(file_size))
     }
@@ -622,7 +420,7 @@ fn preview_summary(kind_label: &str, file_size: u64, truncated: bool) -> String 
 
 fn excerpt_note(kind_label: &str, file_size: u64, max_bytes: u64) -> String {
     format!(
-        "Showing the first {} of this {} to keep the page responsive. Download the original {} file for the full content.",
+        "Exibindo os primeiros {} nesta {}. Baixe o arquivo original para ver o conteúdo completo da {}.",
         format_file_size(max_bytes.min(file_size)),
         kind_label.to_ascii_lowercase(),
         kind_label.to_ascii_lowercase()
@@ -687,7 +485,7 @@ async fn read_preview_prefix(
     let handle = File::open(&file.path)
         .await
         .map_err(|_| PreviewBuildError {
-            title: "Preview unavailable",
+            title: "Prévia indisponível",
             description: "The shared file could not be opened for inline preview.".to_string(),
         })?;
     let mut bytes = Vec::with_capacity(read_limit as usize);
@@ -696,7 +494,7 @@ async fn read_preview_prefix(
         .read_to_end(&mut bytes)
         .await
         .map_err(|_| PreviewBuildError {
-            title: "Preview unavailable",
+            title: "Prévia indisponível",
             description: "FluxShare could not read the shared file for inline preview.".to_string(),
         })?;
     Ok(bytes)
@@ -991,7 +789,7 @@ async fn build_preview_document(
         PreviewKind::Text(text_kind) => build_plain_text_preview(file, text_kind).await,
         PreviewKind::Docx => build_docx_preview(file).await,
         _ => Err(PreviewBuildError {
-            title: "Preview unavailable",
+            title: "Prévia indisponível",
             description: "This file type is not rendered through the document preview pipeline."
                 .to_string(),
         }),
@@ -1002,6 +800,7 @@ async fn download_handler(
     State(state): State<ServerState>,
     AxumPath((share_id, id)): AxumPath<(String, u64)>,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Response {
     let file = match resolve_hosted_file(&state.manager, &share_id, Some(id)) {
         Ok(Some(file)) => Some(file),
@@ -1038,7 +837,7 @@ async fn download_handler(
         );
     };
 
-    match serve_hosted_file(file, headers, FileDisposition::Attachment).await {
+    match serve_hosted_file(file, headers, FileDisposition::Attachment,state.manager,method).await {
         Ok(response) => response,
         Err(StatusCode::RANGE_NOT_SATISFIABLE) => html_response(
             StatusCode::RANGE_NOT_SATISFIABLE,
@@ -1048,6 +847,7 @@ async fn download_handler(
                 true,
             ),
         ),
+        Err(StatusCode::TOO_MANY_REQUESTS)=>html_response(StatusCode::TOO_MANY_REQUESTS,render_status_page("Limite atingido","Tente novamente mais tarde.",true)),
         Err(_) => html_response(
             StatusCode::INTERNAL_SERVER_ERROR,
             render_status_page(
@@ -1063,22 +863,21 @@ async fn preview_handler(
     State(state): State<ServerState>,
     AxumPath((share_id, id)): AxumPath<(String, u64)>,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Response {
     let file = match resolve_hosted_file(&state.manager, &share_id, Some(id)) {
         Ok(Some(file)) => Some(file),
-        Err(HostedLookupError::FileChanged) => {
-            return html_response(
-                StatusCode::GONE,
-                render_preview_state_page(
-                    "Changed file",
-                    "Preview",
-                    "Preview expired",
-                    "This file changed after the share was created. Ask the sender for a fresh link.",
-                    None,
-                    None,
-                ),
-            )
-        }
+        Err(HostedLookupError::FileChanged) => return html_response(
+            StatusCode::GONE,
+            render_preview_state_page(
+                "Changed file",
+                "Preview",
+                "Preview expired",
+                "This file changed after the share was created. Ask the sender for a fresh link.",
+                None,
+                None,
+            ),
+        ),
         _ => None,
     };
 
@@ -1088,7 +887,7 @@ async fn preview_handler(
             render_preview_state_page(
                 "Missing file",
                 "Preview",
-                "Preview unavailable",
+                "Prévia indisponível",
                 "This preview is no longer available. The file may have expired or the sender may have stopped sharing it.",
                 None,
                 None,
@@ -1106,7 +905,7 @@ async fn preview_handler(
                 "Preview not supported",
                 "This file type does not expose a safe inline renderer yet. Download the original file to open it locally.",
                 Some(&format!("{base_path}/download/{}", file.id)),
-                Some("Download original"),
+                Some("Baixar original"),
             ),
         );
     };
@@ -1115,17 +914,17 @@ async fn preview_handler(
         PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio | PreviewKind::Pdf => {
             let download_url = format!("{base_path}/download/{}", file.id);
             let file_name = file.name.clone();
-            match serve_hosted_file(file, headers, FileDisposition::Inline).await {
+            match serve_hosted_file(file, headers, FileDisposition::Inline,state.manager,method).await {
                 Ok(response) => response,
                 Err(StatusCode::RANGE_NOT_SATISFIABLE) => html_response(
                     StatusCode::RANGE_NOT_SATISFIABLE,
                     render_preview_state_page(
                         &file_name,
                         preview_kind_label(kind),
-                        "Preview range invalid",
+                        "Intervalo inválido",
                         "The browser requested a byte range that is no longer available for this preview. Refresh the page and try again.",
                         Some(&download_url),
-                        Some("Download original"),
+                        Some("Baixar original"),
                     ),
                 ),
                 Err(_) => html_response(
@@ -1133,10 +932,10 @@ async fn preview_handler(
                     render_preview_state_page(
                         &file_name,
                         preview_kind_label(kind),
-                        "Preview unavailable",
+                        "Prévia indisponível",
                         "FluxShare could not stream this preview right now. The original download may still be available.",
                         Some(&download_url),
-                        Some("Download original"),
+                        Some("Baixar original"),
                     ),
                 ),
             }
@@ -1152,7 +951,7 @@ async fn preview_handler(
                     error.title,
                     &error.description,
                     Some(&format!("{base_path}/download/{}", file.id)),
-                    Some("Download original"),
+                    Some("Baixar original"),
                 ),
             ),
         },
@@ -1163,22 +962,21 @@ async fn raw_preview_handler(
     State(state): State<ServerState>,
     AxumPath((share_id, id)): AxumPath<(String, u64)>,
     headers: HeaderMap,
+    method: axum::http::Method,
 ) -> Response {
     let file = match resolve_hosted_file(&state.manager, &share_id, Some(id)) {
         Ok(Some(file)) => Some(file),
-        Err(HostedLookupError::FileChanged) => {
-            return html_response(
-                StatusCode::GONE,
-                render_preview_state_page(
-                    "Changed file",
-                    "Preview",
-                    "Preview expired",
-                    "This file changed after the share was created. Ask the sender for a fresh link.",
-                    None,
-                    None,
-                ),
-            )
-        }
+        Err(HostedLookupError::FileChanged) => return html_response(
+            StatusCode::GONE,
+            render_preview_state_page(
+                "Changed file",
+                "Preview",
+                "Preview expired",
+                "This file changed after the share was created. Ask the sender for a fresh link.",
+                None,
+                None,
+            ),
+        ),
         _ => None,
     };
 
@@ -1188,7 +986,7 @@ async fn raw_preview_handler(
             render_preview_state_page(
                 "Missing file",
                 "Preview",
-                "Preview unavailable",
+                "Prévia indisponível",
                 "This preview is no longer available. The file may have expired or the sender may have stopped sharing it.",
                 None,
                 None,
@@ -1206,7 +1004,7 @@ async fn raw_preview_handler(
                 "Preview not supported",
                 "This file type does not expose a raw inline preview stream. Download the original file to open it locally.",
                 Some(&format!("{base_path}/download/{}", file.id)),
-                Some("Download original"),
+                Some("Baixar original"),
             ),
         );
     };
@@ -1215,17 +1013,17 @@ async fn raw_preview_handler(
         PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio | PreviewKind::Pdf => {
             let download_url = format!("{base_path}/download/{}", file.id);
             let file_name = file.name.clone();
-            match serve_hosted_file(file, headers, FileDisposition::Inline).await {
+            match serve_hosted_file(file, headers, FileDisposition::Inline,state.manager,method).await {
                 Ok(response) => response,
                 Err(StatusCode::RANGE_NOT_SATISFIABLE) => html_response(
                     StatusCode::RANGE_NOT_SATISFIABLE,
                     render_preview_state_page(
                         &file_name,
                         preview_kind_label(kind),
-                        "Preview range invalid",
+                        "Intervalo inválido",
                         "The browser requested a byte range that is no longer available for this preview. Refresh the page and try again.",
                         Some(&download_url),
-                        Some("Download original"),
+                        Some("Baixar original"),
                     ),
                 ),
                 Err(_) => html_response(
@@ -1233,10 +1031,10 @@ async fn raw_preview_handler(
                     render_preview_state_page(
                         &file_name,
                         preview_kind_label(kind),
-                        "Preview unavailable",
+                        "Prévia indisponível",
                         "FluxShare could not stream this preview right now. The original download may still be available.",
                         Some(&download_url),
-                        Some("Download original"),
+                        Some("Baixar original"),
                     ),
                 ),
             }
@@ -1253,325 +1051,6 @@ async fn raw_preview_handler(
             ),
         ),
     }
-}
-
-async fn not_found_handler() -> Response {
-    html_response(
-        StatusCode::NOT_FOUND,
-        render_status_page(
-            "Página não encontrada",
-            "O endereço acessado não existe neste compartilhamento ou já não está mais disponível.",
-            true,
-        ),
-    )
-}
-
-async fn ensure_http_server(manager: &TunnelManager) -> Result<u16, String> {
-    {
-        let mut state = manager.inner.lock();
-        cleanup_finished(&mut state);
-        if let Some(port) = state.server_port {
-            return Ok(port);
-        }
-    }
-
-    let (ready_tx, ready_rx) = oneshot::channel::<Result<u16, String>>();
-    let (shutdown_tx, shutdown_rx) = oneshot::channel();
-    let server_manager = manager.clone();
-
-    let handle = tauri::async_runtime::spawn(async move {
-        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", 0)).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                let _ = ready_tx.send(Err(format!("failed to bind local HTTP port: {error}")));
-                return;
-            }
-        };
-
-        let port = match listener.local_addr() {
-            Ok(addr) => addr.port(),
-            Err(error) => {
-                let _ = ready_tx.send(Err(format!("failed to resolve local HTTP port: {error}")));
-                return;
-            }
-        };
-
-        let router = Router::new()
-            .route("/:share_id", get(index_handler))
-            .route("/:share_id/", get(index_handler))
-            .route("/:share_id/download/:id", get(download_handler))
-            .route("/:share_id/preview/:id", get(preview_handler))
-            .route("/:share_id/preview/:id/raw", get(raw_preview_handler))
-            .route("/health", get(|| async { Html("ok") }))
-            .fallback(get(not_found_handler))
-            .with_state(ServerState {
-                manager: server_manager.clone(),
-            });
-
-        if ready_tx.send(Ok(port)).is_err() {
-            return;
-        }
-
-        if let Err(error) = axum::serve(listener, router.into_make_service())
-            .with_graceful_shutdown(async {
-                let _ = shutdown_rx.await;
-            })
-            .await
-        {
-            tracing::error!(?error, "tunnel_http_server_exit");
-        }
-    });
-
-    let port = ready_rx
-        .await
-        .map_err(|_| "failed to start local HTTP server".to_string())??;
-
-    let mut state = manager.inner.lock();
-    state.server_handle = Some(handle);
-    state.server_shutdown = Some(shutdown_tx);
-    state.server_port = Some(port);
-    refresh_exposed_urls(&mut state);
-    Ok(port)
-}
-
-fn build_health_url(base_url: &str) -> String {
-    format!("{}/health", base_url.trim_end_matches('/'))
-}
-
-fn build_cloudflared_ready_url(port: u16) -> String {
-    format!("http://127.0.0.1:{port}/ready")
-}
-
-fn build_probe_url(base_url: &str) -> String {
-    match url::Url::parse(base_url) {
-        Ok(url) => match url.host_str() {
-            Some(host) if host == "127.0.0.1" || host == "localhost" => format!(
-                "{}://{}:{}/health",
-                url.scheme(),
-                host,
-                url.port_or_known_default().unwrap_or(80)
-            ),
-            _ => base_url.trim_end_matches('/').to_string(),
-        },
-        Err(_) => base_url.trim_end_matches('/').to_string(),
-    }
-}
-
-fn is_private_ipv4(ip: Ipv4Addr) -> bool {
-    ip.is_private()
-        || ip.is_loopback()
-        || ip.is_link_local()
-        || ip.is_broadcast()
-        || ip.is_documentation()
-        || ip.octets() == [169, 254, 169, 254]
-        || (ip.octets()[0] == 100 && (ip.octets()[1] & 0b1100_0000) == 0b0100_0000)
-}
-
-fn is_private_ipv6(ip: Ipv6Addr) -> bool {
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || ip.is_unicast_link_local()
-        || (ip.segments()[0] & 0xfe00) == 0xfc00
-}
-
-fn normalize_host(host: &str) -> String {
-    host.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
-fn is_internal_hostname(host: &str) -> bool {
-    host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-        || host.ends_with(".home")
-        || !host.contains('.')
-}
-
-fn validate_probe_target(
-    target: &str,
-    allowed_public_host: Option<&str>,
-    allowed_local_port: Option<u16>,
-) -> Result<url::Url, String> {
-    let url = url::Url::parse(target).map_err(|error| format!("invalid probe target: {error}"))?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err("probe target must use http or https".to_string());
-    }
-
-    let host = url
-        .host_str()
-        .map(normalize_host)
-        .ok_or_else(|| "probe target is missing a host".to_string())?;
-    let allowed_public_host = allowed_public_host.map(normalize_host);
-
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        match ip {
-            IpAddr::V4(ipv4) => {
-                if let Some(port) = allowed_local_port {
-                    if url.scheme() == "http"
-                        && ipv4 == Ipv4Addr::new(127, 0, 0, 1)
-                        && url.port_or_known_default() == Some(port)
-                    {
-                        return Ok(url);
-                    }
-                }
-                if is_private_ipv4(ipv4) {
-                    return Err("probe target resolves to a blocked private IPv4 address".to_string());
-                }
-            }
-            IpAddr::V6(ipv6) => {
-                if is_private_ipv6(ipv6) {
-                    return Err("probe target resolves to a blocked private IPv6 address".to_string());
-                }
-            }
-        }
-    } else {
-        if let Some(allowed_host) = allowed_public_host {
-            if host == allowed_host && url.scheme() == "https" {
-                return Ok(url);
-            }
-        }
-
-        if is_internal_hostname(&host) {
-            return Err("probe target uses a blocked internal hostname".to_string());
-        }
-
-        return Err("probe target host is not on the allowlist".to_string());
-    }
-
-    Ok(url)
-}
-
-fn reserve_loopback_port() -> Result<u16, String> {
-    TcpListener::bind(("127.0.0.1", 0))
-        .and_then(|listener| listener.local_addr())
-        .map(|addr| addr.port())
-        .map_err(|error| format!("failed to reserve local metrics port: {error}"))
-}
-
-fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .redirect(Policy::limited(5))
-        .timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|error| error.to_string())
-}
-
-fn build_probe_http_client(
-    allowed_public_host: Option<&str>,
-    allowed_local_port: Option<u16>,
-) -> Result<reqwest::Client, String> {
-    let allowed_public_host = allowed_public_host.map(normalize_host);
-    reqwest::Client::builder()
-        .redirect(Policy::custom(move |attempt| {
-            if attempt.previous().len() >= 3 {
-                return attempt.error("too many redirects");
-            }
-            match validate_probe_target(attempt.url().as_str(), allowed_public_host.as_deref(), allowed_local_port) {
-                Ok(_) => attempt.follow(),
-                Err(error) => attempt.error(error),
-            }
-        }))
-        .timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|error| error.to_string())
-}
-
-async fn probe_endpoint_with_client(
-    client: &reqwest::Client,
-    target: &str,
-) -> Result<(bool, Option<u16>, String), String> {
-    match client.get(target).send().await {
-        Ok(response) => {
-            let status = response.status();
-            let ok = status.is_success() || status.is_redirection();
-            let message = if ok {
-                format!("Endpoint ready ({status})")
-            } else {
-                format!("Endpoint responded with {status}")
-            };
-            Ok((ok, Some(status.as_u16()), message))
-        }
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-async fn wait_for_endpoint(
-    client: &reqwest::Client,
-    target: &str,
-    timeout: Duration,
-) -> Result<(), String> {
-    let started_at = Instant::now();
-
-    loop {
-        let last_error = match probe_endpoint_with_client(client, target).await {
-            Ok((true, _, _)) => return Ok(()),
-            Ok((false, _, message)) => message,
-            Err(error) => error,
-        };
-
-        if started_at.elapsed() >= timeout {
-            return Err(last_error);
-        }
-
-        sleep(HEALTH_CHECK_INTERVAL).await;
-    }
-}
-
-async fn join_log_handles(log_handles: Vec<ThreadJoinHandle<()>>) {
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        for handle in log_handles {
-            let _ = handle.join();
-        }
-    })
-    .await;
-}
-
-async fn shutdown_public_tunnel(
-    manager: &TunnelManager,
-    kill: bool,
-) -> Result<Option<i32>, String> {
-    let (child, log_handles, monitor_handle) = {
-        let mut state = manager.inner.lock();
-        (
-            state.child.take(),
-            state.log_handles.drain(..).collect::<Vec<_>>(),
-            state.exit_monitor.take(),
-        )
-    };
-
-    if let Some(handle) = monitor_handle {
-        handle.abort();
-    }
-
-    let exit_code = if let Some(mut child) = child {
-        if kill {
-            let _ = child.kill();
-        }
-        child.wait().ok().and_then(|status| status.code())
-    } else {
-        None
-    };
-
-    join_log_handles(log_handles).await;
-    Ok(exit_code)
-}
-
-fn spawn_log_reader<R: BufRead + Send + 'static>(
-    reader: R,
-    source: &'static str,
-    app: tauri::AppHandle,
-    url_sender: std::sync::mpsc::Sender<String>,
-) -> ThreadJoinHandle<()> {
-    std::thread::spawn(move || {
-        for line in reader.lines().flatten() {
-            let formatted = format!("[{source}] {line}");
-            emit_log(&app, &formatted);
-            if let Some(url) = extract_url(&line) {
-                let _ = url_sender.send(url);
-            }
-        }
-    })
 }
 
 fn extract_url(line: &str) -> Option<String> {
@@ -1605,813 +1084,997 @@ fn extract_url(line: &str) -> Option<String> {
         .map(|url| url.to_string())
 }
 
-fn spawn_public_readiness_monitor(app: tauri::AppHandle, url: String) {
-    tauri::async_runtime::spawn(async move {
-        let client = match build_http_client() {
-            Ok(client) => client,
-            Err(error) => {
-                emit_log(
-                    &app,
-                    &format!("Public readiness probe setup failed: {error}"),
-                );
-                return;
-            }
-        };
+use axum::{
+    extract::{Form, Request},
+    middleware::{self, Next},
+    response::IntoResponse,
+    routing::post,
+};
+use serde::Deserialize;
+use subtle::ConstantTimeEq;
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-        let probe_url = build_probe_url(&url);
-        match wait_for_endpoint(&client, &probe_url, PUBLIC_READY_TIMEOUT).await {
-            Ok(_) => emit_log(&app, &format!("Public URL answered successfully: {url}")),
-            Err(error) => emit_log(
-                &app,
-                &format!("Public URL still not answering from this device at {probe_url}: {error}"),
-            ),
-        }
-    });
+#[derive(Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Options {
+    lan: bool,
+    password: String,
+    minutes: u32,
+    limit: u32,
+    kib: u32,
 }
-
-fn spawn_cloudflared_ready_monitor(
-    app: tauri::AppHandle,
-    manager: TunnelManager,
-    url: String,
-    metrics_port: u16,
-) {
-    tauri::async_runtime::spawn(async move {
-        let client = match build_http_client() {
-            Ok(client) => client,
-            Err(error) => {
-                let should_emit = {
-                    let mut state = manager.inner.lock();
-                    if state.public_base_url.as_deref() != Some(url.as_str()) || state.child.is_none() {
-                        false
-                    } else {
-                        state.public_ready = false;
-                        state.last_error = Some(error.clone());
-                        set_phase(
-                            &mut state,
-                            "failed",
-                            Some("Failed to start tunnel readiness checks".to_string()),
-                        );
-                        state.desired_tunnel = false;
-                        true
-                    }
-                };
-                if should_emit {
-                    emit_status(&app, &manager);
-                    emit_log(
-                        &app,
-                        &format!("Failed to create readiness probe client: {error}"),
-                    );
-                }
-                return;
-            }
-        };
-
-        let ready_url = build_cloudflared_ready_url(metrics_port);
-        match wait_for_endpoint(&client, &ready_url, PUBLIC_READY_TIMEOUT).await {
-            Ok(_) => {
-                mark_tunnel_online(&app, &manager, &url, "Tunnel connected to Cloudflare");
-                spawn_public_readiness_monitor(app.clone(), url);
-            }
-            Err(error) => {
-                let should_emit = {
-                    let mut state = manager.inner.lock();
-                    if state.public_base_url.as_deref() != Some(url.as_str()) || state.child.is_none() {
-                        false
-                    } else {
-                        state.public_ready = false;
-                        state.last_error = Some(error.clone());
-                        state.desired_tunnel = false;
-                        set_phase(
-                            &mut state,
-                            "failed",
-                            Some("Tunnel did not connect to Cloudflare in time".to_string()),
-                        );
-                        true
-                    }
-                };
-                if should_emit {
-                    emit_status(&app, &manager);
-                    emit_log(
-                        &app,
-                        &format!("Tunnel readiness timed out via {ready_url}: {error}"),
-                    );
-                }
-            }
-        }
-    });
+#[derive(Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    id: String,
+    phase: String,
+    url: Option<String>,
+    error: Option<String>,
+    expires: u64,
+    dns_notice: bool,
+    views: u64,
+    traffic: u64,
+    completed: u32,
+    downloads: Vec<Download>,
+    logs: Vec<String>,
 }
-
-fn mark_tunnel_online(app: &tauri::AppHandle, manager: &TunnelManager, url: &str, message: &str) {
-    let should_emit = {
-        let mut state = manager.inner.lock();
-        if state.public_base_url.as_deref() != Some(url) || state.child.is_none() {
+#[derive(Clone, Serialize)]
+struct Download {
+    id: String,
+    name: String,
+    size: u64,
+    bytes: u64,
+    traffic: u64,
+    active: bool,
+    done: bool,
+    confirmed: bool,
+    #[serde(skip)]
+    ranges: Vec<(u64, u64)>,
+}
+impl Download {
+    // Keep disjoint half-open intervals. A retry must never count the same bytes twice.
+    fn add(&mut self, start: u64, end: u64) {
+        self.traffic += end - start;
+        let mut range = (start, end);
+        self.ranges.retain(|&(a, b)| {
+            if b < range.0 || a > range.1 {
+                return true;
+            }
+            range = (range.0.min(a), range.1.max(b));
             false
-        } else {
-            state.public_ready = true;
-            state.last_error = None;
-            state.reconnect_attempts = 0;
-            refresh_exposed_urls(&mut state);
-            set_phase(&mut state, "online", Some(message.to_string()));
-            true
+        });
+        self.ranges.push(range);
+        self.bytes = self.ranges.iter().map(|(a, b)| b - a).sum();
+        self.done = self.bytes == self.size;
+    }
+}
+#[derive(Default)]
+struct TunnelState {
+    status: Status,
+    share_id: Option<String>,
+    files: Vec<HostedFile>,
+    options: Options,
+    archives: Vec<PathBuf>,
+    auth: String,
+    next_send: Option<Instant>,
+    drain: Option<Instant>,
+    closed: bool,
+}
+impl TunnelState {
+    fn expired(&self) -> bool {
+        self.closed || (self.status.expires != 0 && now_ms() >= self.status.expires)
+    }
+    fn phase(&mut self, phase: &str, message: &str) {
+        self.status.phase = phase.into();
+        self.status.logs.push(format!("{} {}", now_ms(), message));
+        if self.status.logs.len() > 80 {
+            self.status.logs.remove(0);
+        }
+    }
+    fn open(&mut self, url: String) {
+        if self.options.minutes > 0 && self.status.expires == 0 {
+            self.status.expires = now_ms() + self.options.minutes as u64 * 60000;
+        }
+        self.status.url = Some(url);
+        self.phase("online", "Link verificado");
+    }
+    fn begin(&mut self, id: String, file: &HostedFile) -> Result<(), StatusCode> {
+        let limit = self.options.limit;
+        let s = &mut self.status;
+        let busy = StatusCode::TOO_MANY_REQUESTS;
+        if limit > 0
+            && s.completed + s.downloads.iter().filter(|d| d.active).count() as u32 >= limit
+        {
+            return Err(busy);
+        }
+        if let Some(d) = s.downloads.iter_mut().find(|d| d.id == id) {
+            if d.active || d.done || d.ranges.len() > 1024 {
+                return Err(busy);
+            }
+            d.active = true;
+            return Ok(());
+        }
+        if s.downloads.len() >= 200 {
+            let index = s.downloads.iter().position(|d| !d.active).ok_or(busy)?;
+            s.downloads.remove(index);
+        }
+        s.downloads.push(Download {
+            id,
+            name: file.name.clone(),
+            size: file.size,
+            active: true,
+            bytes: 0,
+            traffic: 0,
+            confirmed: false,
+            done: false,
+            ranges: vec![],
+        });
+        Ok(())
+    }
+}
+#[derive(Default, Clone)]
+struct TunnelManager {
+    inner: Arc<Mutex<TunnelState>>,
+}
+struct Meter {
+    session: TunnelManager,
+    id: Option<String>,
+}
+impl Drop for Meter {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            if let Some(d) = self
+                .session
+                .inner
+                .lock()
+                .status
+                .downloads
+                .iter_mut()
+                .find(|d| &d.id == id)
+            {
+                d.active = false;
+            }
+        }
+    }
+}
+impl Meter {
+    fn record(&self, start: u64, end: u64) {
+        let mut state = self.session.inner.lock();
+        state.status.traffic += end - start;
+        if let Some(id) = &self.id {
+            if let Some(d) = state.status.downloads.iter_mut().find(|d| &d.id == id) {
+                d.add(start, end);
+                if d.done {
+                    d.active = false;
+                    state.status.completed += 1;
+                    if state.options.limit != 0 && state.status.completed >= state.options.limit {
+                        state.drain = Some(Instant::now());
+                        state.status.url = None;
+                        state.phase("draining", "Limite atingido. Finalizando conexão");
+                    }
+                }
+            }
+        }
+    }
+}
+fn metered_body(
+    session: TunnelManager,
+    mut file: File,
+    meta: &HostedFile,
+    start: u64,
+    len: u64,
+    headers: &HeaderMap,
+    disposition: FileDisposition,
+) -> Result<Body, StatusCode> {
+    let id = if disposition == FileDisposition::Attachment {
+        let key = headers
+            .get("x-flux-id")
+            .and_then(|x| x.to_str().ok())
+            .map(String::from)
+            .unwrap_or_else(random_share_id);
+        let id = format!("{}-{key}", meta.id);
+        session.inner.lock().begin(id.clone(), meta)?;
+        Some(id)
+    } else {
+        None
+    };
+    let meter = Meter { session, id };
+    if len == 0 {
+        meter.record(0, 0);
+        return Ok(Body::empty());
+    }
+    let stream = async_stream::try_stream! {
+        let mut offset=start;
+        while offset<start+len {
+            let (count,due)={
+                let mut state=meter.session.inner.lock();
+                if state.expired(){break;}
+                let rate=state.options.kib as u64*1024;
+                let chunk=if rate==0{131072}else{(rate/8).clamp(128,131072)};
+                let count=chunk.min(start+len-offset);
+                let now=Instant::now();
+                let due=if rate==0{now}else{
+                    let due=state.next_send.unwrap_or(now).max(now)+Duration::from_secs_f64(count as f64/rate as f64);
+                    state.next_send=Some(due);due
+                };
+                (count,due)
+            };
+            if due>Instant::now(){tokio::time::sleep_until(due.into()).await;}
+            if meter.session.inner.lock().expired(){break;}
+            let mut buf=vec![0;count as usize];
+            file.read_exact(&mut buf).await?;
+            meter.record(offset,offset+count);
+            offset+=count;
+            yield bytes::Bytes::from(buf);
         }
     };
+    fn body<
+        S: futures_core::Stream<Item = Result<bytes::Bytes, std::io::Error>> + Send + 'static,
+    >(
+        s: S,
+    ) -> Body {
+        Body::from_stream(s)
+    }
+    Ok(body(stream))
+}
 
-    if should_emit {
-        emit_status(app, manager);
-        emit_log(app, &format!("Tunnel connected to Cloudflare edge: {url}"));
+async fn gate(State(state): State<ServerState>, mut req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut response = {
+        let s = state.manager.inner.lock();
+        let Some(id) = s.share_id.as_deref() else {
+            return StatusCode::GONE.into_response();
+        };
+        if s.expired()
+            || !path
+                .trim_start_matches('/')
+                .split('/')
+                .next()
+                .is_some_and(|p| p == id)
+        {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        if s.drain.is_some() && !path.contains("/receipt/") {
+            return StatusCode::GONE.into_response();
+        }
+        if s.options.limit > 0 && path.contains("/preview/") {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let login = format!("/{id}/unlock");
+        if !s.options.password.is_empty()
+            && path != login
+            && !req
+                .headers()
+                .get(header::COOKIE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| {
+                    v.split(';')
+                        .any(|c| c.trim() == format!("flux_{id}={}", s.auth))
+                })
+        {
+            Some(html_response(
+                StatusCode::UNAUTHORIZED,
+                super::hosted_page::login(&login, false),
+            ))
+        } else {
+            None
+        }
+    };
+    if response.is_none() {
+        req.headers_mut().remove("x-flux-id");
+        if let Some(k) = req
+            .uri()
+            .query()
+            .and_then(|q| q.strip_prefix("ticket="))
+            .filter(|k| {
+                k.len() >= 16 && k.len() <= 64 && k.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+        {
+            let v = HeaderValue::from_str(k).unwrap();
+            req.headers_mut().insert("x-flux-id", v);
+        }
+        response = Some(next.run(req).await);
+    }
+    let mut r = response.unwrap();
+    r.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    r.headers_mut()
+        .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    r.headers_mut().insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
+    r.headers_mut().insert("content-security-policy",HeaderValue::from_static("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"));
+    r
+}
+#[derive(Deserialize)]
+struct Password {
+    password: String,
+}
+async fn unlock(
+    State(state): State<ServerState>,
+    AxumPath(id): AxumPath<String>,
+    Form(input): Form<Password>,
+) -> Response {
+    sleep(Duration::from_millis(450)).await;
+    let s = state.manager.inner.lock();
+    if !bool::from(
+        input
+            .password
+            .as_bytes()
+            .ct_eq(s.options.password.as_bytes()),
+    ) {
+        return html_response(
+            StatusCode::UNAUTHORIZED,
+            super::hosted_page::login(&format!("/{id}/unlock"), true),
+        );
+    }
+    let secure = if s.options.lan { "" } else { "; Secure" };
+    let mut r = axum::response::Redirect::to(&format!("/{id}/")).into_response();
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&format!(
+            "flux_{id}={}; Path=/{id}; HttpOnly; SameSite=Lax{secure}",
+            s.auth
+        ))
+        .unwrap(),
+    );
+    r
+}
+async fn receipt(
+    State(state): State<ServerState>,
+    AxumPath((_, key)): AxumPath<(String, String)>,
+) -> StatusCode {
+    let mut s = state.manager.inner.lock();
+    if let Some(d) = s
+        .status
+        .downloads
+        .iter_mut()
+        .find(|d| d.id == key && d.done)
+    {
+        d.confirmed = true;
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+async fn brand(AxumPath(name): AxumPath<String>) -> Response {
+    macro_rules! asset {
+        ($file:literal,$mime:literal) => {
+            (
+                [(header::CONTENT_TYPE, $mime)],
+                &include_bytes!(concat!("../../../public/brand/", $file))[..],
+            )
+                .into_response()
+        };
+    }
+    match name.as_str() {
+        "gato.svg" => asset!("gato.svg", "image/svg+xml"),
+        "glxv.svg" => asset!("glxv.svg", "image/svg+xml"),
+        "title.woff2" => asset!("title.woff2", "font/woff2"),
+        "mono.woff2" => asset!("mono.woff2", "font/woff2"),
+        "glxv.css" => asset!("glxv.css", "text/css"),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+fn router(session: TunnelManager) -> Router {
+    let state = ServerState { manager: session };
+    Router::new()
+        .route("/:share_id", get(index_handler))
+        .route("/:share_id/", get(index_handler))
+        .route("/:share_id/download/:id", get(download_handler))
+        .route("/:share_id/preview/:id", get(preview_handler))
+        .route("/:share_id/preview/:id/raw", get(raw_preview_handler))
+        .route("/:share_id/unlock", post(unlock))
+        .route("/:share_id/receipt/:key", post(receipt))
+        .layer(axum::extract::DefaultBodyLimit::max(2048))
+        .route_layer(middleware::from_fn_with_state(state.clone(), gate))
+        .route("/brand/:name", get(brand))
+        .route("/health", get(|| async { Html("fluxshare-3-ready") }))
+        .with_state(state)
+}
+
+#[derive(Default, Clone)]
+pub struct Host(Arc<Mutex<TunnelManager>>);
+impl Host {
+    pub fn wait_for_shutdown(&self) {
+        for _ in 0..80 {
+            if self.0.lock().inner.lock().share_id.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    pub fn cancel(&self) {
+        let current = self.0.lock();
+        let mut s = current.inner.lock();
+        s.closed = true;
+        s.status.url = None;
+    }
+}
+#[tauri::command]
+pub fn tunnel_status(manager: tauri::State<'_, Host>) -> Status {
+    manager.0.lock().inner.lock().status.clone()
+}
+#[tauri::command]
+pub async fn stop_host(manager: tauri::State<'_, Host>) -> Result<(), String> {
+    let session = manager.0.lock().clone();
+    manager.cancel();
+    for _ in 0..100 {
+        if session.inner.lock().share_id.is_none() {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(30)).await;
+    }
+    Err("Demora ao encerrar o servidor".into())
+}
+
+fn private_address() -> Result<Ipv4Addr, String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    // Only ask the OS for the default route. UDP connect sends no packets.
+    socket
+        .connect("1.1.1.1:80")
+        .map_err(|_| "Sem rede local disponível")?;
+    match socket.local_addr().map_err(|e| e.to_string())?.ip() {
+        std::net::IpAddr::V4(ip) if ip.is_private() => Ok(ip),
+        _ => Err("Nenhum IPv4 privado na rota padrão. Confira a rede ou a VPN.".into()),
+    }
+}
+
+fn prepare(files: Vec<String>, options: Options) -> Result<TunnelManager, String> {
+    if files.is_empty()
+        || files.len() > 500
+        || options.minutes > 525600
+        || options.password.len() > 256
+    {
+        return Err("Seleção ou limites inválidos".into());
+    }
+    let session = TunnelManager::default();
+    let mut s = session.inner.lock();
+    for (i, path) in files.into_iter().enumerate() {
+        let path = PathBuf::from(path);
+        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("Selecione um arquivo ou prepare a pasta em ZIP".into());
+        }
+        let name = path
+            .file_name()
+            .ok_or("Nome inválido")?
+            .to_string_lossy()
+            .into_owned();
+        s.files.push(HostedFile {
+            id: i as u64,
+            path,
+            name,
+            size: meta.len(),
+            modified_at_ms: metadata_modified_ms(&meta),
+        });
+    }
+    s.options = options;
+    s.auth = random_share_id();
+    s.share_id = Some(random_share_id());
+    s.status.id = random_share_id();
+    s.phase("starting", "Preparando servidor");
+    drop(s);
+    Ok(session)
+}
+#[tauri::command]
+pub async fn start_host(
+    manager: tauri::State<'_, Host>,
+    files: Vec<String>,
+    options: Options,
+) -> Result<Status, String> {
+    let archives = super::import::take_archives(&files);
+    let session = match prepare(files, options) {
+        Ok(m) => m,
+        Err(e) => {
+            super::import::discard(archives);
+            return Err(e);
+        }
+    };
+    {
+        let mut s = session.inner.lock();
+        for f in &mut s.files {
+            if archives.contains(&f.path) {
+                if let Some((_, name)) = f.name.split_once('-') {
+                    f.name = name.into()
+                }
+            }
+        }
+        s.archives = archives;
+    }
+    let status = session.inner.lock().status.clone();
+    {
+        let mut current = manager.0.lock();
+        if current.inner.lock().share_id.is_some() {
+            super::import::discard(std::mem::take(&mut session.inner.lock().archives));
+            return Err("Já existe um compartilhamento ativo".into());
+        }
+        *current = session.clone();
+    }
+    tauri::async_runtime::spawn(supervise(session));
+    Ok(status)
+}
+async fn supervise(session: TunnelManager) {
+    let result = tokio::select! {
+        result=run_server(session.clone())=>result,
+        reason=async{
+            loop{
+                sleep(Duration::from_millis(75)).await;
+                let s=session.inner.lock();
+                if s.closed{break "Encerrado pelo remetente"}
+                if s.expired(){break "Prazo encerrado"}
+                if s.drain.is_some_and(|t|t.elapsed()>Duration::from_secs(6)){break "Limite de downloads atingido"}
+            }
+        }=>{session.inner.lock().phase("stopped",reason);Ok(())}
+    };
+    let mut s = session.inner.lock();
+    s.closed = true;
+    s.status.url = None;
+    s.share_id = None;
+    s.options.password.clear();
+    s.auth.clear();
+    for d in &mut s.status.downloads {
+        d.active = false
+    }
+    if let Err(e) = result {
+        s.phase("failed", &e);
+        s.status.error = Some(e)
+    }
+    let archives = std::mem::take(&mut s.archives);
+    drop(s);
+    super::import::discard(archives);
+}
+
+async fn run_server(session: TunnelManager) -> Result<(), String> {
+    let lan = session.inner.lock().options.lan;
+    let ip = if lan {
+        private_address()?
+    } else {
+        Ipv4Addr::LOCALHOST
+    };
+    let listener = tokio::net::TcpListener::bind((ip, 0))
+        .await
+        .map_err(|e| e.to_string())?;
+    let origin = format!(
+        "http://{}",
+        listener.local_addr().map_err(|e| e.to_string())?
+    );
+    let client = reqwest::Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(5))
+        .no_proxy()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let share = session.inner.lock().share_id.clone().unwrap();
+    let router = router(session.clone());
+    let publish = async {
+        session
+            .inner
+            .lock()
+            .phase("checking", "Verificando servidor local");
+        check(&client, &origin, 5, &session).await?;
+        if lan {
+            session.inner.lock().open(format!("{origin}/{share}/"));
+            return std::future::pending::<Result<(), String>>().await;
+        }
+        for attempt in 0..=1 {
+            if attempt == 1 {
+                let mut s = session.inner.lock();
+                s.status.url = None;
+                s.phase("connecting", "Reconectando ao Cloudflare");
+            }
+            let result = cloud(&client, &origin, &share, &session).await;
+            if attempt == 1 || result.as_ref().is_err_and(|e| e.contains("instalado")) {
+                return result;
+            }
+            {
+                let mut s = session.inner.lock();
+                s.status.url = None;
+                s.phase("connecting", "Conexão interrompida. Nova tentativa em 2 s");
+            }
+            sleep(Duration::from_secs(2)).await;
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result=async{axum::serve(listener,router).await}=>result.map_err(|e|e.to_string()),
+        result=publish=>result
+    }
+}
+async fn check(
+    client: &reqwest::Client,
+    base: &str,
+    seconds: u64,
+    session: &TunnelManager,
+) -> Result<(), String> {
+    let start = Instant::now();
+    let mut last = String::new();
+    loop {
+        let reason = match client
+            .get(format!("{}/health", base.trim_end_matches('/')))
+            .send()
+            .await
+        {
+            Ok(r) => {
+                let status = r.status();
+                if status.is_success() && r.text().await.is_ok_and(|s| s == "fluxshare-3-ready") {
+                    return Ok(());
+                }
+                format!("Verificação HTTP {status}")
+            }
+            Err(e) => {
+                let mut cause: &dyn std::error::Error = &e;
+                while let Some(inner) = cause.source() {
+                    cause = inner;
+                }
+                format!("Falha ao verificar · {cause}")
+            }
+        };
+        if last != reason {
+            let mut state = session.inner.lock();
+            if state.status.logs.len() >= 80 {
+                state.status.logs.remove(0);
+            }
+            state.status.logs.push(format!("{} {reason}", now_ms()));
+            last = reason;
+        }
+        if start.elapsed() > Duration::from_secs(seconds) {
+            return Err("Não foi possível verificar o link. Confira a conexão.".into());
+        }
+        sleep(Duration::from_millis(800)).await;
+    }
+}
+
+// A new Quick Tunnel can be absent from the router's negative DNS cache.
+// Only verify this session's generated Cloudflare origin. Keep TLS validation and
+// the system DNS configuration unchanged. Never send the share path to DNS.
+async fn public_probe(
+    client: &reqwest::Client,
+    base: &str,
+    session: &TunnelManager,
+) -> Option<reqwest::Client> {
+    let url = url::Url::parse(base).ok()?;
+    let host = url.host_str()?;
+    if !host.ends_with(".trycloudflare.com") || url.scheme() != "https" {
+        return None;
+    }
+    if tokio::net::lookup_host((host, 443))
+        .await
+        .is_ok_and(|mut it| it.next().is_some())
+    {
+        return None;
+    }
+    for _ in 0..4 {
+        sleep(Duration::from_secs(1)).await;
+        let result = client
+            .get("https://cloudflare-dns.com/dns-query")
+            .query(&[("name", host), ("type", "A")])
+            .header("accept", "application/dns-json")
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let json: serde_json::Value = serde_json::from_str(&result).ok()?;
+        let Some(records) = json["Answer"].as_array() else {
+            continue;
+        };
+        let ips: Vec<_> = records
+            .iter()
+            .filter(|r| {
+                r["type"] == 1
+                    && r["name"]
+                        .as_str()
+                        .is_some_and(|n| n.trim_end_matches('.') == host)
+            })
+            .filter_map(|r| r["data"].as_str()?.parse::<Ipv4Addr>().ok())
+            .filter(|ip| {
+                !(ip.is_private()
+                    || ip.is_loopback()
+                    || ip.is_link_local()
+                    || ip.is_unspecified()
+                    || ip.is_multicast()
+                    || ip.is_broadcast())
+            })
+            .map(|ip| std::net::SocketAddr::from((ip, 443)))
+            .collect();
+        if !ips.is_empty() {
+            let verified = reqwest::Client::builder()
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(6))
+                .no_proxy()
+                .resolve_to_addrs(host, &ips)
+                .build()
+                .ok()?;
+            session.inner.lock().status.dns_notice = true;
+            return Some(verified);
+        }
+    }
+    None
+}
+async fn cloud(
+    client: &reqwest::Client,
+    origin: &str,
+    share: &str,
+    session: &TunnelManager,
+) -> Result<(), String> {
+    session
+        .inner
+        .lock()
+        .phase("connecting", "Iniciando cloudflared");
+    let binary = which("cloudflared").map_err(|_| {
+        "Cloudflared não instalado ou fora do PATH. Use Rede local ou instale o cloudflared."
+    })?;
+    let mut cmd = tokio::process::Command::new(binary);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW on every launch, including reconnects.
+    let mut child = cmd
+        .args(["tunnel", "--no-autoupdate", "--url", origin])
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let read_url = async {
+        while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            if let Some(base) = extract_url(&line).filter(|s| s.starts_with("https://")) {
+                return Ok::<_, String>(base);
+            }
+        }
+        Err("Cloudflare encerrou antes de criar o endereço".into())
+    };
+    let base = tokio::time::timeout(Duration::from_secs(30), read_url)
+        .await
+        .map_err(|_| "Tempo esgotado ao criar túnel")??;
+    session
+        .inner
+        .lock()
+        .phase("checking", &format!("Verificando {base}health"));
+    let monitor = async {
+        session.inner.lock().status.dns_notice = false;
+        let probe = public_probe(client, &base, session).await;
+        let client = probe.as_ref().unwrap_or(client);
+        check(client, &base, 35, session).await?;
+        session
+            .inner
+            .lock()
+            .open(format!("{}/{share}/", base.trim_end_matches('/')));
+        loop {
+            sleep(Duration::from_secs(30)).await;
+            check(client, &base, 12, session).await?;
+        }
+    };
+    tokio::select! {
+        result=monitor=>result,
+        _=async{while let Ok(Some(line))=lines.next_line().await{
+         if line.contains(" ERR ")||line.contains("Registered tunnel connection"){
+            let msg=if line.contains("Registered tunnel connection"){"Cloudflare conectado"}else if line.contains("quic"){"Falha de transporte UDP"}else{"Falha de conexão no cloudflared"};
+            let mut state=session.inner.lock();if state.status.logs.len()<80{state.status.logs.push(format!("{} {msg}",now_ms()));}
+         }
+        }}=>Err("Cloudflared encerrou".into()),
+        result=child.wait()=>Err(format!("Cloudflared interrompido ({result:?})"))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        build_cloudflared_ready_url, build_probe_url, compose_share_url, extract_url,
-        resolve_hosted_file, validate_probe_target, HostedFile, HostedLookupError, TunnelManager,
-    };
-    use std::fs;
-    use tempfile::tempdir;
+    use super::*;
+    use reqwest::Client;
+    use tokio::net::TcpListener;
 
-    #[test]
-    fn extracts_plain_trycloudflare_url() {
-        let line = "INF | https://orange-waterfall.trycloudflare.com";
-        let url = extract_url(line).expect("url should be extracted");
-        assert_eq!(url, "https://orange-waterfall.trycloudflare.com/");
-    }
-
-    #[test]
-    fn extracts_trycloudflare_url_with_ansi_suffix() {
-        let line = "\u{1b}[32mINF\u{1b}[0m tunnel available at https://orange-waterfall.trycloudflare.com\u{1b}[0m";
-        let url = extract_url(line).expect("url should be extracted");
-        assert_eq!(url, "https://orange-waterfall.trycloudflare.com/");
-    }
-
-    #[test]
-    fn ignores_root_trycloudflare_domain() {
-        let line = "Read more at https://trycloudflare.com";
-        let url = extract_url(line);
-        assert!(url.is_none());
-    }
-
-    #[test]
-    fn uses_health_probe_for_local_urls() {
-        let url = build_probe_url("http://127.0.0.1:7777/");
-        assert_eq!(url, "http://127.0.0.1:7777/health");
-    }
-
-    #[test]
-    fn uses_root_probe_for_public_urls() {
-        let url = build_probe_url("https://orange-waterfall.trycloudflare.com/");
-        assert_eq!(url, "https://orange-waterfall.trycloudflare.com");
-    }
-
-    #[test]
-    fn builds_cloudflared_ready_url() {
-        let url = build_cloudflared_ready_url(60123);
-        assert_eq!(url, "http://127.0.0.1:60123/ready");
-    }
-
-    #[test]
-    fn builds_share_scoped_urls() {
-        let url = compose_share_url("https://orange-waterfall.trycloudflare.com/", Some("share123"));
-        assert_eq!(url, "https://orange-waterfall.trycloudflare.com/share123/");
-    }
-
-    #[test]
-    fn old_share_ids_do_not_resolve_new_files() {
-        let temp = tempdir().unwrap();
-        let path = temp.path().join("file.txt");
-        fs::write(&path, b"hello").unwrap();
-        let metadata = fs::metadata(&path).unwrap();
-
-        let manager = TunnelManager::default();
-        {
-            let mut state = manager.inner.lock();
-            state.share_id = Some("new-share".to_string());
-            state.files = vec![HostedFile {
-                id: 0,
-                path: path.clone(),
-                name: "file.txt".to_string(),
-                size: metadata.len(),
-                modified_at_ms: super::metadata_modified_ms(&metadata),
-            }];
-        }
-
-        let error = resolve_hosted_file(&manager, "old-share", Some(0)).expect_err("old share must not resolve");
-        assert!(matches!(error, HostedLookupError::ShareUnavailable));
-    }
-
-    #[test]
-    fn blocks_loopback_and_internal_probe_targets() {
-        let loopback = validate_probe_target("http://127.0.0.1:9000/", None, Some(7777))
-            .expect_err("unexpected local port should be blocked");
-        assert!(loopback.contains("blocked"));
-
-        let private_ip =
-            validate_probe_target("https://10.20.30.40/status", Some("orange-waterfall.trycloudflare.com"), None)
-                .expect_err("private IPv4 should be blocked");
-        assert!(private_ip.contains("blocked"));
-
-        let internal =
-            validate_probe_target("https://db.internal/status", Some("orange-waterfall.trycloudflare.com"), None)
-                .expect_err("internal hostname should be blocked");
-        assert!(internal.contains("blocked"));
-    }
-}
-
-async fn start_cloudflared_inner(
-    app: &tauri::AppHandle,
-    manager: &TunnelManager,
-) -> Result<String, String> {
-    {
-        let mut state = manager.inner.lock();
-        cleanup_finished(&mut state);
-        if let Some(child) = state.child.as_mut() {
-            if child
-                .try_wait()
-                .map_err(|error| error.to_string())?
-                .is_none()
-                && state.public_ready
-            {
-                if let Some(url) = state.public_base_url.clone() {
-                    return Ok(url);
-                }
-            }
-        }
-        state.provider = Some("cloudflare".to_string());
-        state.last_error = None;
-        state.public_ready = false;
-        refresh_exposed_urls(&mut state);
-        set_phase(
-            &mut state,
-            "starting",
-            Some("Launching cloudflare tunnel".to_string()),
+    async fn fixture(options: Options) -> (tempfile::TempDir, TunnelManager, String, Client) {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("oi.txt");
+        fs::write(&path, b"abcdef").unwrap();
+        let m = prepare(vec![path.to_string_lossy().into()], options).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://{}/{}",
+            listener.local_addr().unwrap(),
+            m.inner.lock().share_id.as_ref().unwrap()
         );
-    }
-    emit_status(app, manager);
-
-    let port = ensure_http_server(manager).await?;
-    let local_url = format!("http://127.0.0.1:{port}/");
-    let local_health_url = build_health_url(&local_url);
-    let client = build_http_client()?;
-
-    {
-        let mut state = manager.inner.lock();
-        state.local_ready = false;
-        set_phase(
-            &mut state,
-            "waiting_local",
-            Some("Checking local server availability".to_string()),
-        );
-    }
-    emit_status(app, manager);
-    wait_for_endpoint(&client, &local_health_url, HEALTH_CHECK_TIMEOUT).await?;
-
-    {
-        let mut state = manager.inner.lock();
-        state.local_ready = true;
-        set_phase(
-            &mut state,
-            "starting",
-            Some("Local server ready. Requesting public address".to_string()),
-        );
-    }
-    emit_status(app, manager);
-
-    let binary = which("cloudflared").map_err(|_| "cloudflared not found in PATH".to_string())?;
-    let metrics_port = reserve_loopback_port()?;
-    emit_log(
-        app,
-        &format!("Starting cloudflared against http://127.0.0.1:{port}"),
-    );
-    emit_log(
-        app,
-        &format!("Cloudflared readiness endpoint reserved at 127.0.0.1:{metrics_port}"),
-    );
-
-    let mut child = Command::new(binary)
-        .args([
-            "--no-autoupdate",
-            "tunnel",
-            "--metrics",
-            &format!("127.0.0.1:{metrics_port}"),
-            "--url",
-            &format!("http://127.0.0.1:{port}"),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("failed to start cloudflared: {error}"))?;
-
-    let stdout = child.stdout.take().map(BufReader::new);
-    let stderr = child.stderr.take().map(BufReader::new);
-    let (url_tx, url_rx) = std::sync::mpsc::channel();
-    let mut log_handles = Vec::new();
-
-    if let Some(reader) = stdout {
-        log_handles.push(spawn_log_reader(
-            reader,
-            "stdout",
-            app.clone(),
-            url_tx.clone(),
-        ));
-    }
-    if let Some(reader) = stderr {
-        log_handles.push(spawn_log_reader(
-            reader,
-            "stderr",
-            app.clone(),
-            url_tx.clone(),
-        ));
-    }
-    drop(url_tx);
-
-    let url = match url_rx.recv_timeout(URL_DETECTION_TIMEOUT) {
-        Ok(url) => url,
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            join_log_handles(log_handles).await;
-            return Err("cloudflared did not announce a public URL in time".to_string());
-        }
-    };
-
-    {
-        let mut state = manager.inner.lock();
-        state.child = Some(child);
-        state.public_base_url = Some(url.clone());
-        refresh_exposed_urls(&mut state);
-        state.log_handles.extend(log_handles);
-        state.public_ready = false;
-        set_phase(
-            &mut state,
-            "waiting_public",
-            Some("Public URL announced. Validating availability".to_string()),
-        );
-    }
-
-    let exit_monitor = spawn_exit_monitor(app.clone(), manager.clone());
-    {
-        let mut state = manager.inner.lock();
-        state.exit_monitor = Some(exit_monitor);
-    }
-    emit_status(app, manager);
-
-    let ready_url = build_cloudflared_ready_url(metrics_port);
-    if wait_for_endpoint(&client, &ready_url, FAST_READY_TIMEOUT)
-        .await
-        .is_ok()
-    {
-        mark_tunnel_online(app, manager, &url, "Tunnel connected to Cloudflare");
-        spawn_public_readiness_monitor(app.clone(), url.clone());
-        return Ok(url);
-    }
-
-    spawn_cloudflared_ready_monitor(app.clone(), manager.clone(), url.clone(), metrics_port);
-    Ok(url)
-}
-
-async fn handle_unexpected_exit(
-    app: &tauri::AppHandle,
-    manager: &TunnelManager,
-    code: Option<i32>,
-) {
-    let exit_message = format!("Tunnel process exited with code {}", code.unwrap_or(-1));
-    let (log_handles, should_reconnect) = {
-        let mut state = manager.inner.lock();
-        state.child = None;
-        state.public_base_url = None;
-        state.url = None;
-        state.public_ready = false;
-        state.exit_monitor = None;
-        refresh_exposed_urls(&mut state);
-        let should_reconnect =
-            state.desired_tunnel && state.reconnect_attempts < MAX_RECONNECT_ATTEMPTS;
-        if should_reconnect {
-            state.reconnect_attempts += 1;
-            state.last_error = Some(exit_message.clone());
-            set_phase(
-                &mut state,
-                "reconnecting",
-                Some("Tunnel disconnected. Reconnecting".to_string()),
-            );
-        } else {
-            state.desired_tunnel = false;
-            state.last_error = Some(exit_message.clone());
-            let phase = if state.local_ready {
-                "failed"
-            } else {
-                "stopped"
-            };
-            set_phase(&mut state, phase, Some(exit_message.clone()));
-        }
+        let app = router(m.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (
-            state.log_handles.drain(..).collect::<Vec<_>>(),
-            should_reconnect,
+            temp,
+            m,
+            url,
+            Client::builder()
+                .no_proxy()
+                .redirect(Policy::none())
+                .build()
+                .unwrap(),
         )
-    };
-
-    join_log_handles(log_handles).await;
-    emit_log(app, &exit_message);
-    emit_status(app, manager);
-
-    if should_reconnect {
-        sleep(RECONNECT_DELAY).await;
-        match start_cloudflared_inner(app, manager).await {
-            Ok(url) => emit_log(app, &format!("Tunnel reconnected: {url}")),
-            Err(error) => {
-                {
-                    let mut state = manager.inner.lock();
-                    state.desired_tunnel = false;
-                    state.last_error = Some(error.clone());
-                    state.public_ready = false;
-                    state.public_base_url = None;
-                    state.url = None;
-                    refresh_exposed_urls(&mut state);
-                    set_phase(
-                        &mut state,
-                        "failed",
-                        Some("Reconnect attempt failed".to_string()),
-                    );
-                }
-                emit_status(app, manager);
-                let resolved = emit_tunnel_stopped(app, code);
-                emit_log(
-                    app,
-                    &format!("Reconnect failed after exit (code {resolved}): {error}"),
-                );
-            }
-        }
-    } else {
-        let resolved = emit_tunnel_stopped(app, code);
-        emit_log(
-            app,
-            &format!("Tunnel stopped unexpectedly (code {resolved})."),
-        );
     }
-}
-
-fn spawn_exit_monitor(
-    app: tauri::AppHandle,
-    manager: TunnelManager,
-) -> tauri::async_runtime::JoinHandle<()> {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let outcome = {
-                let mut state = manager.inner.lock();
-                if let Some(child) = state.child.as_mut() {
-                    match child.try_wait() {
-                        Ok(Some(status)) => Some(Ok(status)),
-                        Ok(None) => None,
-                        Err(error) => Some(Err(error)),
-                    }
-                } else {
-                    state.exit_monitor = None;
-                    return;
-                }
-            };
-
-            match outcome {
-                Some(Ok(status)) => {
-                    handle_unexpected_exit(&app, &manager, status.code()).await;
-                    return;
-                }
-                Some(Err(error)) => {
-                    tracing::error!(?error, "cloudflare_tunnel_wait_error");
-                    handle_unexpected_exit(&app, &manager, None).await;
-                    return;
-                }
-                None => sleep(Duration::from_millis(500)).await,
-            }
-        }
-    })
-}
-
-async fn stop_all(app: &tauri::AppHandle, manager: &TunnelManager) -> Result<(), String> {
-    {
-        let mut state = manager.inner.lock();
-        state.desired_tunnel = false;
-        state.reconnect_attempts = 0;
-        state.last_error = None;
-        set_phase(&mut state, "stopping", Some("Stopping tunnel".to_string()));
-    }
-    emit_status(app, manager);
-
-    let exit_code = shutdown_public_tunnel(manager, true).await?;
-
-    let (server_shutdown, server_handle) = {
-        let mut state = manager.inner.lock();
-        let shutdown = state.server_shutdown.take();
-        let handle = state.server_handle.take();
-        let hosted_files = state.files.drain(..).collect::<Vec<_>>();
-        cleanup_hosted_artifacts(app, &hosted_files);
-        state.server_port = None;
-        state.next_file_id = 0;
-        state.share_id = None;
-        state.public_base_url = None;
-        state.url = None;
-        state.local_url = None;
-        state.provider = None;
-        state.public_ready = false;
-        state.local_ready = false;
-        state.last_error = None;
-        refresh_exposed_urls(&mut state);
-        set_phase(&mut state, "stopped", Some("Tunnel stopped".to_string()));
-        (shutdown, handle)
-    };
-
-    if let Some(tx) = server_shutdown {
-        let _ = tx.send(());
-    }
-    if let Some(handle) = server_handle {
-        let _ = handle.await;
-    }
-
-    let code = emit_tunnel_stopped(app, exit_code);
-    emit_status(app, manager);
-    emit_log(app, &format!("Tunnel stopped (code {code})."));
-    Ok(())
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct HostSessionInfo {
-    pub local_url: String,
-    pub public_url: Option<String>,
-    pub files: Vec<HostedFileSummary>,
-}
-
-#[tauri::command]
-pub async fn start_host(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, TunnelManager>,
-    files: Vec<String>,
-    cf_mode: Option<String>,
-) -> Result<HostSessionInfo, String> {
-    if files.is_empty() {
-        return Err("no files provided".to_string());
-    }
-
-    let prepared = files
-        .into_iter()
-        .map(|raw| {
-            let path = PathBuf::from(&raw);
-            if !path.exists() {
-                return Err(format!("file not found: {raw}"));
-            }
-            let metadata = fs::metadata(&path)
-                .map_err(|error| format!("failed to read metadata for {raw}: {error}"))?;
-            if !metadata.is_file() {
-                return Err(format!("path is not a file: {raw}"));
-            }
-            let name = path
-                .file_name()
-                .map(|value| value.to_string_lossy().to_string())
-                .unwrap_or_else(|| raw.clone());
-            Ok((path, name, metadata.len(), metadata_modified_ms(&metadata)))
+    #[tokio::test]
+    async fn views_preview_head_ranges_and_receipt() {
+        let (_tmp, m, url, c) = fixture(Options {
+            limit: 1,
+            ..Default::default()
         })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    let summaries = {
-        let mut state = manager.inner.lock();
-        cleanup_finished(&mut state);
-        let previous_files = state.files.drain(..).collect::<Vec<_>>();
-        cleanup_hosted_artifacts(&app, &previous_files);
-        state.next_file_id = 0;
-        state.share_id = Some(random_share_id());
-        let mut hosted = Vec::with_capacity(prepared.len());
-        for (path, name, size, modified_at_ms) in prepared {
-            let id = state.next_file_id;
-            state.next_file_id += 1;
-            hosted.push(HostedFile {
-                id,
-                path,
-                name,
-                size,
-                modified_at_ms,
-            });
+        .await;
+        assert_eq!(
+            c.get(format!("{url}/preview/0"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
+        );
+        let link = format!("{url}/download/0?ticket=abcdefghijklmnop");
+        assert_eq!(c.get(&url).send().await.unwrap().status(), 200);
+        assert_eq!(c.head(&link).send().await.unwrap().status(), 200);
+        assert_eq!(m.inner.lock().status.views, 1);
+        assert_eq!(m.inner.lock().status.completed, 0);
+        let r = c
+            .get(&link)
+            .header("Range", "bytes=0-2")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.text().await.unwrap(), "abc");
+        assert_eq!(m.inner.lock().status.downloads[0].bytes, 3);
+        assert_eq!(
+            c.get(&link)
+                .header("Range", "bytes=1-3")
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap(),
+            "bcd"
+        );
+        assert_eq!(m.inner.lock().status.downloads[0].bytes, 4);
+        assert_eq!(
+            c.get(&link)
+                .header("Range", "bytes=-2")
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap(),
+            "ef"
+        );
+        assert_eq!(m.inner.lock().status.completed, 1);
+        assert_eq!(m.inner.lock().status.traffic, 8);
+        assert_eq!(c.get(&link).send().await.unwrap().status(), 410);
+        assert_eq!(
+            c.post(format!("{url}/receipt/0-abcdefghijklmnop"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+        assert!(m.inner.lock().status.downloads[0].confirmed);
+    }
+    #[tokio::test]
+    async fn password_covers_download_and_preview_and_expires() {
+        let (_tmp, m, url, c) = fixture(Options {
+            password: "senha+".into(),
+            lan: true,
+            ..Default::default()
+        })
+        .await;
+        for path in ["/", "/preview/0", "/download/0", "/preview/0/raw"] {
+            assert_eq!(
+                c.get(format!("{url}{path}")).send().await.unwrap().status(),
+                401
+            );
         }
-        state.files = hosted;
-        state.public_ready = false;
-        state.last_error = None;
-        refresh_exposed_urls(&mut state);
-        summarize_files(&state.files)
-    };
-
-    let port = ensure_http_server(&manager).await?;
-    let share_id = {
-        let state = manager.inner.lock();
-        state.share_id.clone()
-    };
-    let local_url = compose_share_url(&format!("http://127.0.0.1:{port}"), share_id.as_deref());
-    let local_health_url = build_health_url(&format!("http://127.0.0.1:{port}/"));
-    let client = build_http_client()?;
-
-    {
-        let mut state = manager.inner.lock();
-        state.local_ready = false;
-        refresh_exposed_urls(&mut state);
-        set_phase(
-            &mut state,
-            "waiting_local",
-            Some("Preparing local host".to_string()),
+        let res = c
+            .post(format!("{url}/unlock"))
+            .form(&[("password", "senha+")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 303);
+        let cookie = res.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap();
+        assert_eq!(
+            c.get(format!("{url}/preview/0"))
+                .header("cookie", cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(m.inner.lock().status.completed, 0);
+        m.inner.lock().status.expires = now_ms() - 1;
+        assert_eq!(
+            c.get(&url)
+                .header("cookie", cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            404
         );
     }
-    emit_status(&app, &manager);
-    wait_for_endpoint(&client, &local_health_url, HEALTH_CHECK_TIMEOUT).await?;
-
-    {
-        let mut state = manager.inner.lock();
-        state.local_ready = true;
-        refresh_exposed_urls(&mut state);
-        set_phase(&mut state, "starting", Some("Local host ready".to_string()));
+    #[tokio::test]
+    async fn invalid_ranges_and_changed_sources() {
+        let (tmp, _, url, c) = fixture(Options::default()).await;
+        let link = format!("{url}/download/0");
+        assert_eq!(
+            c.get(&link)
+                .header("Range", "bytes=30-")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            416
+        );
+        fs::write(tmp.path().join("oi.txt"), "alterado").unwrap();
+        assert_eq!(c.get(&link).send().await.unwrap().status(), 410);
     }
-    emit_status(&app, &manager);
-
-    if summaries.is_empty() {
-        emit_log(&app, "Hosting 0 files.");
-    } else {
-        let names = summaries
-            .iter()
-            .map(|file| file.name.clone())
-            .collect::<Vec<_>>()
-            .join(", ");
-        emit_log(&app, &format!("Hosting {} files: {names}", summaries.len()));
+    #[tokio::test]
+    async fn upload_budget_and_concurrent_limit() {
+        let (tmp, m, url, c) = fixture(Options {
+            limit: 1,
+            kib: 1,
+            ..Default::default()
+        })
+        .await;
+        let mut file = m.inner.lock().files[0].clone();
+        fs::write(tmp.path().join("oi.txt"), vec![1; 1024]).unwrap();
+        file.size = 1024;
+        file.modified_at_ms = metadata_modified_ms(&fs::metadata(&file.path).unwrap());
+        m.inner.lock().files[0] = file;
+        let link = format!("{url}/download/0");
+        let start = Instant::now();
+        let r = c.get(&link).send().await.unwrap();
+        assert_eq!(c.get(&link).send().await.unwrap().status(), 429);
+        assert_eq!(r.bytes().await.unwrap().len(), 1024);
+        assert!(start.elapsed() >= Duration::from_millis(950));
     }
-
-    let wants_tunnel = cf_mode
-        .as_deref()
-        .map(|mode| mode.eq_ignore_ascii_case("cloudflared"))
-        .unwrap_or(false);
-
-    let public_url = if wants_tunnel {
-        {
-            let mut state = manager.inner.lock();
-            state.desired_tunnel = true;
-            state.reconnect_attempts = 0;
-            refresh_exposed_urls(&mut state);
-        }
-        match start_cloudflared_inner(&app, &manager).await {
-            Ok(url) => Some(compose_share_url(&url, share_id.as_deref())),
-            Err(error) => {
-                let mut state = manager.inner.lock();
-                state.desired_tunnel = false;
-                state.last_error = Some(error.clone());
-                set_phase(
-                    &mut state,
-                    "failed",
-                    Some("Public tunnel failed to start".to_string()),
-                );
-                drop(state);
-                emit_status(&app, &manager);
-                return Err(error);
-            }
-        }
-    } else {
-        let _ = shutdown_public_tunnel(&manager, true).await?;
-        {
-            let mut state = manager.inner.lock();
-            state.desired_tunnel = false;
-            state.provider = None;
-            state.public_base_url = None;
-            state.url = None;
-            state.public_ready = false;
-            state.last_error = None;
-            refresh_exposed_urls(&mut state);
-            set_phase(
-                &mut state,
-                "online",
-                Some("Local link ready. Public tunnel disabled".to_string()),
-            );
-        }
-        emit_status(&app, &manager);
-        None
-    };
-
-    Ok(HostSessionInfo {
-        local_url,
-        public_url,
-        files: summaries,
-    })
-}
-
-#[tauri::command]
-pub async fn start_tunnel(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, TunnelManager>,
-) -> Result<TunnelInfo, String> {
-    {
-        let mut state = manager.inner.lock();
-        state.desired_tunnel = true;
-        state.reconnect_attempts = 0;
-        state.last_error = None;
-        refresh_exposed_urls(&mut state);
+    #[tokio::test]
+    async fn empty_files_complete_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("empty");
+        fs::write(&path, []).unwrap();
+        let session = prepare(vec![path.to_string_lossy().into()], Options::default()).unwrap();
+        let file = session.inner.lock().files[0].clone();
+        serve_hosted_file(
+            file,
+            HeaderMap::new(),
+            FileDisposition::Attachment,
+            session.clone(),
+            axum::http::Method::GET,
+        )
+        .await
+        .unwrap();
+        assert_eq!(session.inner.lock().status.completed, 1);
     }
-
-    match start_cloudflared_inner(&app, &manager).await {
-        Ok(url) => {
-            let share_id = {
-                let state = manager.inner.lock();
-                state.share_id.clone()
-            };
-            Ok(TunnelInfo {
-                public_url: compose_share_url(&url, share_id.as_deref()),
-            })
-        }
-        Err(error) => {
-            let mut state = manager.inner.lock();
-            state.desired_tunnel = false;
-            state.last_error = Some(error.clone());
-            state.public_base_url = None;
-            state.url = None;
-            refresh_exposed_urls(&mut state);
-            set_phase(
-                &mut state,
-                "failed",
-                Some("Public tunnel failed to start".to_string()),
-            );
-            drop(state);
-            emit_status(&app, &manager);
-            Err(error)
-        }
+    #[test]
+    fn timer_is_not_reset_on_reconnect() {
+        let mut s = TunnelState::default();
+        s.options.minutes = 1;
+        s.open("a".into());
+        let first = s.status.expires;
+        assert!(first >= now_ms() + 59000);
+        s.status.expires -= 1000;
+        s.open("b".into());
+        assert_eq!(s.status.expires, first - 1000);
+        s.status.expires = now_ms();
+        assert!(s.expired())
     }
-}
-
-#[tauri::command]
-pub async fn stop_tunnel(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, TunnelManager>,
-) -> Result<(), String> {
-    stop_all(&app, &manager).await
-}
-
-#[tauri::command]
-pub async fn stop_host(
-    app: tauri::AppHandle,
-    manager: tauri::State<'_, TunnelManager>,
-) -> Result<(), String> {
-    stop_all(&app, &manager).await
-}
-
-#[tauri::command]
-pub async fn tunnel_status(
-    manager: tauri::State<'_, TunnelManager>,
-) -> Result<TunnelStatus, String> {
-    let mut state = manager.inner.lock();
-    cleanup_finished(&mut state);
-    Ok(summarize_state(&state))
-}
-
-#[tauri::command]
-pub async fn probe_tunnel_endpoint(
-    manager: tauri::State<'_, TunnelManager>,
-    target: Option<String>,
-) -> Result<ProbeResult, String> {
-    let (endpoint, allowed_public_host, allowed_local_port) = {
-        let state = manager.inner.lock();
-        let endpoint = if let Some(target) = target {
-            target
-        } else if let Some(url) = state.url.clone() {
-            url
-        } else if let Some(local_url) = state.local_url.clone() {
-            local_url
-        } else {
-            return Ok(ProbeResult {
-                ok: false,
-                status_code: None,
-                message: "No tunnel endpoint available".to_string(),
-            });
-        };
-
-        let allowed_public_host = state
-            .public_base_url
-            .as_ref()
-            .and_then(|url| url::Url::parse(url).ok())
-            .and_then(|url| url.host_str().map(str::to_string));
-        (endpoint, allowed_public_host, state.server_port)
-    };
-
-    let validated = match validate_probe_target(&endpoint, allowed_public_host.as_deref(), allowed_local_port) {
-        Ok(url) => url,
-        Err(message) => {
-            return Ok(ProbeResult {
-                ok: false,
-                status_code: None,
-                message,
-            })
-        }
-    };
-
-    let client = build_probe_http_client(allowed_public_host.as_deref(), allowed_local_port)?;
-    match probe_endpoint_with_client(&client, &build_probe_url(validated.as_str())).await {
-        Ok((ok, status_code, message)) => Ok(ProbeResult {
-            ok,
-            status_code,
-            message,
-        }),
-        Err(error) => Ok(ProbeResult {
-            ok: false,
-            status_code: None,
-            message: error,
-        }),
+    #[test]
+    fn url_parsing() {
+        assert!(extract_url("https://example.org").is_none());
+        assert!(extract_url(" INF | https://demo.trycloudflare.com |").is_some());
     }
 }

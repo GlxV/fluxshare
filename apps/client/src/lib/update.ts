@@ -75,11 +75,6 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     };
   } catch (error) {
     console.error("fluxshare:update", error);
-    return {
-      hasUpdate: false,
-      currentVersion,
-      latestVersion: currentVersion,
-      releaseUrl: RELEASES_PAGE,
-    };
+    throw error
   }
 }

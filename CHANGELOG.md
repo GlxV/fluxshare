@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.0.0]
+
+- Interface GLXV no app Windows e no site de download. Arquivos, pastas ZIP, histórico local e atalhos do Explorer.
+- Modos Internet e rede local. Removidos P2P, sinalização e provedores simulados.
+- Processo cloudflared sem console, validação HTTPS, reconexão e cancelamento.
+- Senha opcional, limites, expiração no servidor e retomada por intervalos HTTP.
+- Painel de downloads e notificações com confirmação opcional do navegador.
+- Testes sem escrita no registro real do Explorer e verificação TypeScript no CI do Windows.
+
 ## [2.1.0] - 2026-03-18
 
 ### Core / UX

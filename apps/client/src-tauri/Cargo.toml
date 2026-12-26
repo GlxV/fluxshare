@@ -1,49 +1,37 @@
 [package]
 name = "fluxshare"
-version = "2.1.0"
+version = "3.0.0"
 edition = "2021"
 description = "FluxShare Tauri backend"
 authors = ["FluxShare Team"]
 license = "GPL-3.0-or-later"
 
-[lib]
-name = "fluxshare_lib"
-crate-type = ["cdylib", "rlib"]
-
 [dependencies]
+async-stream = "0.3"
+subtle = "2"
 anyhow = "1"
-argon2 = "0.5"
+futures-core = "0.3"
 axum = { version = "0.7", features = ["macros"] }
-http-body-util = "0.1"
-blake3 = "1"
 bytes = "1"
-chacha20poly1305 = { version = "0.10", features = ["std"] }
 csv = "1"
 dirs = "5"
-fs_extra = "1"
-html-escape = "0.2"
 percent-encoding = "2"
 parking_lot = "0.12"
-quinn = { version = "0.10", features = ["rustls"] }
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 roxmltree = "0.20"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "1"
-tauri = { version = "1.5", features = ["dialog-open", "fs-remove-file", "shell-open"] }
+tauri = { version = "1.5", features = ["dialog-open", "shell-open", "notification-all"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "process", "signal", "sync", "time"] }
-tokio-util = { version = "0.7", features = ["io"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"] }
 url = "2"
-webrtc = "0.10"
 which = "4"
 walkdir = "2"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 # opcional: só se realmente usar
-chrono = { version = "0.4", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_Shell"] }
@@ -60,3 +48,9 @@ tempfile = "3"
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip=true
+opt-level="s"
+lto="thin"
+codegen-units=8
