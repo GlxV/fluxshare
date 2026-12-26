@@ -64,23 +64,29 @@ const clock = (time: number) => new Date(time).toLocaleTimeString("pt-BR");
 const ask = async () =>
   (await isPermissionGranted()) || (await requestPermission()) === "granted";
 function Mascot({ mode }: { mode: "sleep" | "think" | "ready" }) {
-  const [thinking, setThinking] = useState(true);
+  const [step, setStep] = useState<"think" | "blink" | "awake">("think");
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   useEffect(() => {
-    if (mode !== "ready") {
-      setThinking(true);
+    if (mode !== "ready" || reduced) {
+      setStep("think");
       return;
     }
-    const timer = window.setTimeout(() => setThinking(false), 850);
-    return () => window.clearTimeout(timer);
-  }, [mode]);
-  const pose =
-    mode === "ready"
-      ? thinking &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "think"
-        : "awake"
-      : mode;
-  return <img className="mascot" src={"/brand/mascot.svg#" + pose} alt="" />;
+    const blink = window.setTimeout(() => setStep("blink"), 2350);
+    const awake = window.setTimeout(() => setStep("awake"), 2500);
+    return () => {
+      window.clearTimeout(blink);
+      window.clearTimeout(awake);
+    };
+  }, [mode, reduced]);
+  const pose = mode === "ready" ? (reduced ? "awake" : step) : mode;
+  return (
+    <img
+      className="mascot"
+      data-pose={pose}
+      src={"/brand/mascot.svg#" + pose}
+      alt=""
+    />
+  );
 }
 function App() {
   const [tab, setTab] = useState(0),

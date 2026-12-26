@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 270" fill="#101015">
 <style>
-#sleep,#think,.shut,.paws,.dots,.zzz{display:none}
-#sleep:target~.zzz,#think:target~.dots,#sleep:target~.paws,#sleep:target~.head .shut{display:inline}
-#sleep:target~.head .eyes,#think:target~.head .eyes{display:none}
+#sleep,#think,#blink,.shut,.paws,.dots,.zzz{display:none}
+#sleep:target~.zzz,#think:target~.dots,#sleep:target~.paws,#blink:target~.head .shut,#sleep:target~.head .shut{display:inline}
+#blink:target~.head .eyes,#sleep:target~.head .eyes,#think:target~.head .eyes{display:none}
 .head{transform-origin:166px 205px}
 #sleep:target~.head{transform:translate(0,19px) rotate(-6deg);animation:breathe 3.8s ease-in-out infinite}
 #think:target~.head{transform-origin:170px 110px;transform:translate(-8px,8px) rotate(8deg)}
@@ -15,7 +15,7 @@
 @keyframes breathe{50%{transform:translate(0,14px) rotate(-5deg)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<g id="sleep"/><g id="think"/><g id="awake"/>
+<g id="sleep"/><g id="think"/><g id="blink"/><g id="awake"/>
 <g class="head">
 <g transform="translate(46 26) scale(1.36)">
 <path id="face" stroke="#101015" stroke-width="9" transform="translate(3 6)" d="M10 67Q13 43 32 15Q40 2 44 18L49 38Q82 28 118 32L142 5Q157-9 159 16L166 60Q183 123 139 134Q105 145 54 142Q-7 141 10 67Z"/>
