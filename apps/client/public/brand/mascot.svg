@@ -29,5 +29,5 @@
 <g class="paws" stroke="#b493ff" stroke-width="5" stroke-linecap="round"><path d="M68 238C48 237 57 196 86 202C113 204 117 241 99 241Z M228 244C202 244 212 204 241 205C266 206 274 241 257 242Z"/><path stroke-width="2.8" d="M75 237l1-9m13 10 1-8m141 12 1-10m12 9 1-8"/></g>
 <g class="zzz" stroke="#101015" stroke-linejoin="round" stroke-width="2" fill="#faf5eb"><path d="M117 49h20l-11 13h10v6h-22l11-13h-9z"/><path d="M141 30h24l-13 16h12v7h-27l14-16h-11z"/><path d="M170 8h32l-19 21h16v9h-34l19-21h-15z"/></g>
 <g class="dots" stroke="#101015" stroke-width="3" fill="#faf5eb"><circle cx="144" cy="23" r="8"/><circle cx="170" cy="23" r="8"/><circle cx="196" cy="23" r="8"/></g>
-<path fill="#ff344e" d="M301 133Q303 164 328 165Q303 168 301 198Q298 168 274 165Q298 162 301 133Z"/>
+<path fill="#ffffff" d="M301 133Q303 164 328 165Q303 168 301 198Q298 168 274 165Q298 162 301 133Z"/>
 </svg>

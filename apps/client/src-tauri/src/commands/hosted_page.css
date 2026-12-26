@@ -23,6 +23,7 @@ a {
 }
 button,
 input {
+  border-radius: 0;
   font: inherit;
   color: inherit;
 }
@@ -106,7 +107,6 @@ button {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   margin-top: clamp(30px, 9vh, 110px);
   border: 1px solid var(--line);
-  border-radius: 12px;
   overflow: hidden;
   background: #101015;
 }
@@ -155,7 +155,6 @@ audio {
   border: 1px solid #59477b;
   width: 110px;
   height: 126px;
-  border-radius: 16px;
   font: italic 700 32px "Barlow Condensed";
   overflow: hidden;
 }
@@ -180,7 +179,6 @@ audio {
   width: 54px;
   height: 54px;
   font-size: 18px;
-  border-radius: 10px;
   flex-shrink: 0;
 }
 .file-title,
@@ -213,7 +211,6 @@ input {
   border: 1px solid #494657;
   display: block;
   text-align: center;
-  border-radius: 9px;
   padding: 14px 16px;
   flex: auto;
   font-weight: 600;
@@ -291,7 +288,6 @@ input {
   width: min(100%, 440px);
   background: #202028;
   border: 1px solid var(--line);
-  border-radius: 18px;
 }
 .status-card p {
   color: var(--muted);

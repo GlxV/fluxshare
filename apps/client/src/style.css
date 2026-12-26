@@ -24,6 +24,7 @@ p {
 }
 button,
 input {
+  border-radius: 0;
   font: inherit;
   color: inherit;
 }
@@ -50,7 +51,6 @@ button {
   cursor: pointer;
   background: none;
   border: 1px solid transparent;
-  border-radius: 7px;
   padding: 10px 13px;
   justify-content: center;
   font-weight: 550;
@@ -103,13 +103,12 @@ nav button {
   height: 100%;
   padding: 0 16px;
   color: var(--muted);
-  border-radius: 0;
   border-width: 0 0 2px;
   font-size: 14px;
 }
 nav button[aria-current] {
   color: var(--accent);
-  border-bottom-color: #ff344e;
+  border-bottom-color: #7144c5;
 }
 main {
   overflow: auto;
@@ -145,7 +144,6 @@ main {
 }
 
 .drop {
-  border-radius: 14px;
   background: #17171f;
   border: 1px dashed #575067;
   gap: 22px;
@@ -205,7 +203,6 @@ main {
   width: min(100%, 650px);
   text-align: left;
   background: #101015;
-  border-radius: 8px;
   max-height: 24vh;
 }
 .drop .row {
@@ -285,7 +282,6 @@ p {
 }
 .switch {
   background: #111117;
-  border-radius: 11px;
   border: 1px solid #35343e;
   padding: 4px;
   gap: 4px;
@@ -294,7 +290,6 @@ p {
   padding: 9px 20px;
   font-size: 14px;
   min-width: 128px;
-  border-radius: 7px;
   color: var(--muted);
 }
 .switch [aria-pressed="true"] {
@@ -328,7 +323,6 @@ small {
 .stats,
 .list,
 .empty {
-  border-radius: 15px;
   border: 1px solid var(--line);
   background: var(--surface);
   padding: 22px;
@@ -353,7 +347,6 @@ input:not([type="checkbox"]) {
   padding: 11px;
   background: #15151b;
   border: 1px solid #43434e;
-  border-radius: 8px;
   margin-top: 8px;
 }
 input[type="checkbox"] {
@@ -361,6 +354,27 @@ input[type="checkbox"] {
   height: 18px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+@media (forced-colors: none) {
+  input[type="checkbox"] {
+    appearance: none;
+    display: grid;
+    place-content: center;
+    border: 1px solid var(--muted);
+    background: #15151b;
+  }
+  input[type="checkbox"]:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 9px;
+    height: 5px;
+    border-left: 2px solid #101015;
+    border-bottom: 2px solid #101015;
+    transform: translateY(-1px) rotate(-45deg);
+  }
 }
 footer {
   height: 37px;
@@ -419,7 +433,6 @@ footer i {
 .qr {
   background: white;
   border: 10px solid white;
-  border-radius: 10px;
 }
 .qr svg {
   display: block;
@@ -448,8 +461,19 @@ footer i {
 }
 .transfer progress {
   width: 100%;
-  accent-color: var(--accent);
-  height: 8px;
+  height: 4px;
+  appearance: none;
+  border: none;
+  background: var(--line);
+}
+.transfer progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.transfer progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.transfer progress::-moz-progress-bar {
+  background: var(--accent);
 }
 h2 {
   font-size: 17px;
@@ -512,7 +536,6 @@ pre {
 [role="alert"] {
   padding: 12px 18px;
   border: 1px solid #554572;
-  border-radius: 10px;
   background: #282036;
   font-size: 14px;
 }
