@@ -4,16 +4,16 @@
 }
 :root {
   color-scheme: dark;
-  --accent: #b9a0ff;
-  --line: #34333e;
+  --accent: #ac88ff;
+  --line: #30303a;
   --muted: #aaa8b9;
-  --surface: #202028;
+  --surface: #1b1b23;
   font:
     15px "Segoe UI Variable Text",
     "Segoe UI",
     system-ui,
     sans-serif;
-  background: #17171e;
+  background: #101015;
   color: #f8f1ee;
 }
 body,
@@ -50,7 +50,7 @@ button {
   cursor: pointer;
   background: none;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 7px;
   padding: 10px 13px;
   justify-content: center;
   font-weight: 550;
@@ -87,7 +87,7 @@ svg:not(.qr svg) {
 header,
 footer {
   justify-content: space-between;
-  background: #121218;
+  background: #101015;
   padding: 0 4%;
   border-bottom: 1px solid var(--line);
 }
@@ -109,10 +109,6 @@ h1 {
 .word em {
   color: var(--accent);
 }
-.signature {
-  width: 75px;
-  opacity: 0.87;
-}
 nav {
   gap: 12px;
   height: 100%;
@@ -127,8 +123,7 @@ nav button {
 }
 nav button[aria-current] {
   color: var(--accent);
-  border-bottom-color: var(--accent);
-  background: linear-gradient(transparent 45%, #a47bff10);
+  border-bottom-color: #ff344e;
 }
 main {
   overflow: auto;
@@ -162,78 +157,43 @@ main {
   min-height: clamp(335px, 54vh, 490px);
   position: relative;
 }
+
 .drop {
-  border-radius: 20px;
-  background:
-    radial-gradient(ellipse at 50% 27%, #302843b0, transparent 62%), #1e1e27;
-  border: 1px dashed #605571;
-  isolation: isolate;
-}
-.drop:before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: radial-gradient(#cbb7ff33 0.9px, transparent 1.3px) center/17px
-    17px;
-  mask-image: linear-gradient(#0009, transparent 66%);
+  border-radius: 14px;
+  background: #17171f;
+  border: 1px dashed #575067;
+  gap: 22px;
 }
 .drop.over {
-  background: #33294a;
+  background: #262035;
   border-color: var(--accent);
 }
-.art {
-  width: 244px;
-  height: 139px;
-  margin-bottom: 14px;
-  display: grid;
-  place-items: center;
-  position: relative;
-  isolation: isolate;
+.mascot {
+  width: clamp(140px, 22vh, 195px);
+  margin-bottom: -12px;
 }
-.art img {
-  width: 122px;
-  filter: drop-shadow(0 6px 15px #0f0c19) drop-shadow(0 0 22px #a47bff88);
-  transform: rotate(-6deg);
+.drop .list {
+  margin: 0;
+  width: min(100%, 650px);
+  text-align: left;
+  background: #101015;
+  border-radius: 8px;
+  max-height: 24vh;
 }
-.art .orbit {
-  position: absolute;
-  inset: 31px 12px;
-  border: 1px solid #b599fa68;
-  transform: rotate(-19deg);
-  border-radius: 50%;
-  z-index: -1;
+.drop .row {
+  padding-block: 8px;
 }
-.art i {
-  position: absolute;
-  top: 24%;
-  left: 14%;
-  width: 18px;
-  height: 18px;
-  background: var(--accent);
-  clip-path: polygon(
-    50% 0,
-    62% 37%,
-    100% 50%,
-    62% 63%,
-    50% 100%,
-    38% 63%,
-    0 50%,
-    38% 37%
-  );
+.session img {
+  width: 70px;
 }
-.art i + i {
-  left: 86%;
-  top: 61%;
-  width: 23px;
-  height: 23px;
+.session h1 {
+  margin-right: auto;
 }
-.art i:last-child {
-  left: 73%;
-  top: 5%;
-  width: 11px;
-  height: 11px;
-  background: #fff;
+.loading {
+  gap: 28px;
+}
+.configured {
+  color: var(--accent);
 }
 h1 {
   font-size: clamp(34px, 4.25vw, 46px);
@@ -244,9 +204,6 @@ p {
   color: #b9b6c7;
   line-height: 1.5;
   margin: 10px 0 22px;
-}
-.drop p {
-  margin: 10px 0 28px;
 }
 .actions {
   flex-wrap: wrap;
@@ -547,9 +504,6 @@ pre {
   overflow-wrap: anywhere;
 }
 @media (max-width: 790px) {
-  .signature {
-    display: none;
-  }
   nav {
     gap: 2px;
   }
@@ -569,12 +523,6 @@ pre {
   .options button {
     padding: 9px 12px;
     min-width: 0;
-  }
-  .art {
-    height: 115px;
-  }
-  .art img {
-    width: 105px;
   }
   .drop {
     padding: 26px 12px;
@@ -634,9 +582,6 @@ pre {
   .switch button {
     padding: 8px;
   }
-  .art {
-    width: 200px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   * {
@@ -645,12 +590,21 @@ pre {
   }
 }
 @media (max-height: 615px) {
-  main { padding-block: 14px; }
-  .drop { min-height: 0; padding-block: 16px; }
-  .drop .art { height: 86px; margin-bottom: 6px; }
-  .drop .art img { width: 87px; }
-  .drop .orbit { inset: 20px 26px; }
-  .drop p { margin: 6px 0 15px; }
-  .options { margin: 12px 0 8px; }
-  .drop h1 { font-size: 30px; }
+  main {
+    padding-block: 14px;
+  }
+  .drop {
+    min-height: 0;
+    padding-block: 16px;
+    gap: 14px;
+  }
+  .mascot {
+    width: 110px;
+  }
+  .options {
+    margin: 12px 0 8px;
+  }
+  .drop h1 {
+    font-size: 30px;
+  }
 }

@@ -279,10 +279,9 @@ fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String
     format!(
         r#"<header class="topbar">
   <div class="brand">
-    <img class="brand__mark" src="/brand/gato.svg" alt="GLXV">
+    <img class="brand__mark" src="/brand/mascot.svg#awake" alt="">
     <div class="brand__text">
-      <div class="brand__name">FluxShare</div>
-      <div class="brand__subtle">POR GLXV</div>
+      <div class="brand__name">Flux<em>Share</em></div>
     </div>
   </div>
   <div class="topbar__status">
@@ -295,14 +294,11 @@ fn render_topbar(file_count: Option<usize>, label: &str, danger: bool) -> String
 }
 
 fn render_placeholder(file: &HostedPageFile) -> String {
-    let kind = classify_file(&file.name);
     let badge = escape_html(&extension_badge(&file.name));
-    let label = kind_label(kind);
     format!(
         r#"<div class="viewer__placeholder">
   <div class="viewer__placeholder-icon">{badge}</div>
   <div class="viewer__placeholder-title">Prévia indisponível</div>
-  <div class="viewer__placeholder-copy">Baixe o arquivo para abrir no seu dispositivo. · {label}</div>
 </div>"#
     )
 }
@@ -391,10 +387,9 @@ fn render_sidebar(file: &HostedPageFile, limited: bool) -> String {
 
     <h1 class="file-title" title="{safe_name}">{safe_name}</h1>
 
-    <div class="meta-row" aria-label="File details">
+    <div class="meta-row" aria-label="Detalhes do arquivo">
       <span class="meta-row__item">{type_label}</span>
       <span class="meta-row__item">{size_label}</span>
-      <span class="meta-row__item status-inline">Disponível</span>
     </div>
   </div>
 
@@ -548,23 +543,16 @@ pub fn render_preview_document_page(document: &HostedPreviewDocument) -> String 
     let body = format!(
         r#"<main class="preview-frame">
   <section class="preview-frame__shell">
-    <header class="preview-frame__header">
-      <div>
-        <div class="preview-frame__eyebrow">{}</div>
-        <div class="preview-frame__title" title="{}">{}</div>
-      </div>
-      <div class="preview-frame__summary">{}</div>
-    </header>
+    <header class="preview-frame__header" title="{} · {}">{}</header>
     {note_markup}
     <div class="preview-frame__content">
       {body_markup}
     </div>
   </section>
 </main>"#,
-        escape_html(&document.kind_label),
         escape_html(&document.name),
-        escape_html(&document.name),
-        escape_html(&document.summary)
+        escape_html(&document.summary),
+        escape_html(&document.kind_label)
     );
 
     render_preview_shell(&document.name, &body)
@@ -589,13 +577,7 @@ pub fn render_preview_state_page(
     let body = format!(
         r#"<main class="preview-frame">
   <section class="preview-frame__shell">
-    <header class="preview-frame__header">
-      <div>
-        <div class="preview-frame__eyebrow">{}</div>
-        <div class="preview-frame__title" title="{}">{}</div>
-      </div>
-      <div class="preview-frame__summary">Preview unavailable</div>
-    </header>
+    <header class="preview-frame__header" title="{}">{}</header>
     <div class="preview-frame__content">
       <div class="preview-frame__state">
         <div class="preview-frame__state-title">{}</div>
@@ -605,9 +587,8 @@ pub fn render_preview_state_page(
     </div>
   </section>
 </main>"#,
+        escape_html(file_name),
         escape_html(kind_label),
-        escape_html(file_name),
-        escape_html(file_name),
         escape_html(title),
         escape_html(description)
     );
@@ -625,7 +606,7 @@ pub fn render_status_page(title: &str, description: &str, danger: bool) -> Strin
     let body = format!(
         r#"<main class="status-layout">
   <section class="{status_class}">
-    <div class="status-card__eyebrow">FluxShare</div>
+    <div class="status-card__eyebrow">Flux<em>Share</em></div>
     <h1 class="status-card__title">{}</h1>
     <div class="status-card__copy">{}</div>
   </section>
@@ -660,7 +641,7 @@ pub fn render_files(files: &[HostedPageFile], limited: bool) -> String {
 </main>
 {}"#,
         if limited {
-            r#"<section class="viewer"><div class="viewer__placeholder"><img width="110" src="/brand/gato.svg" alt=""/><div class="viewer__placeholder-title">Download limitado</div><div class="viewer__placeholder-copy">A prévia fica desativada para respeitar o limite de downloads.</div></div></section>"#.into()
+            r#"<section class="viewer"><div class="viewer__placeholder"><img width="110" src="/brand/mascot.svg#awake" alt=""/><div class="viewer__placeholder-title">Prévia desativada pelo limite de downloads</div></div></section>"#.into()
         } else {
             render_viewer(primary)
         },
@@ -778,7 +759,7 @@ pub fn login(path: &str, failed: bool) -> String {
         "Acesso protegido",
         &render_topbar(None, "Protegido", false),
         &format!(
-            r#"<main class="status-layout"><form method="post" action="{path}" class="status-card"><img width="86" src="/brand/gato.svg" alt=""><h1>Arquivo protegido</h1><p>{note}</p><input name="password" autofocus type="password" aria-label="Senha" required placeholder="Senha"><button class="button button--primary">Acessar arquivos</button></form></main>"#
+            r#"<main class="status-layout"><form method="post" action="{path}" class="status-card"><img width="86" src="/brand/mascot.svg#awake" alt=""><h1>Arquivo protegido</h1><p>{note}</p><input name="password" autofocus type="password" aria-label="Senha" required placeholder="Senha"><button class="button button--primary">Acessar arquivos</button></form></main>"#
         ),
     )
 }

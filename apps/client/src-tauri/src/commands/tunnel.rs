@@ -1452,7 +1452,7 @@ async fn brand(AxumPath(name): AxumPath<String>) -> Response {
     }
     match name.as_str() {
         "gato.svg" => asset!("gato.svg", "image/svg+xml"),
-        "glxv.svg" => asset!("glxv.svg", "image/svg+xml"),
+        "mascot.svg" => asset!("mascot.svg", "image/svg+xml"),
         "title.woff2" => asset!("title.woff2", "font/woff2"),
         "mono.woff2" => asset!("mono.woff2", "font/woff2"),
         "glxv.css" => asset!("glxv.css", "text/css"),

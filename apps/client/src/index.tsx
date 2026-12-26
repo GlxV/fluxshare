@@ -23,8 +23,8 @@ import {
   Check,
   Copy,
   X,
-  Settings2,
   History,
+  Settings2,
   LoaderCircle,
   Square,
   LockKeyhole,
@@ -51,8 +51,9 @@ import {
 import { checkForUpdates } from "./lib/update";
 import "./style.css";
 
-const tabs = ["Compartilhar", "Histórico", "Ajustes"];
 const icons = [Upload, History, Settings2];
+const tabs = ["Compartilhar", "Histórico", "Ajustes"];
+
 const desktop = "__TAURI_IPC__" in window;
 const stamp = (time: number) =>
   new Date(time).toLocaleString("pt-BR", {
@@ -62,16 +63,24 @@ const stamp = (time: number) =>
 const clock = (time: number) => new Date(time).toLocaleTimeString("pt-BR");
 const ask = async () =>
   (await isPermissionGranted()) || (await requestPermission()) === "granted";
-function Cat() {
-  return (
-    <div className="art" aria-hidden>
-      <div className="orbit" />
-      <img src="/brand/gato.svg" alt="" />
-      <i />
-      <i />
-      <i />
-    </div>
-  );
+function Mascot({ mode }: { mode: "sleep" | "think" | "ready" }) {
+  const [thinking, setThinking] = useState(true);
+  useEffect(() => {
+    if (mode !== "ready") {
+      setThinking(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setThinking(false), 850);
+    return () => window.clearTimeout(timer);
+  }, [mode]);
+  const pose =
+    mode === "ready"
+      ? thinking &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "think"
+        : "awake"
+      : mode;
+  return <img className="mascot" src={"/brand/mascot.svg#" + pose} alt="" />;
 }
 function App() {
   const [tab, setTab] = useState(0),
@@ -411,10 +420,6 @@ function App() {
         />{" "}
         Encerrar após o primeiro download
       </label>
-      <small>
-        Limites salvos neste dispositivo. Cada arquivo baixado conta uma vez. A
-        senha não é salva. Com limite de downloads, a prévia fica desativada.
-      </small>
     </div>
   );
   const activity = status && (
@@ -461,12 +466,6 @@ function App() {
           </code>
         </div>
       ))}
-      {!!status.downloads.length && (
-        <small>
-          Envio concluído indica que o servidor enviou os bytes. A confirmação
-          do navegador depende do recurso “Salvar como…”.
-        </small>
-      )}
     </section>
   );
   const logs = (
@@ -490,11 +489,12 @@ function App() {
     <div className="app">
       <header>
         <div className="word">
-          FLUX<em>SHARE</em>
+          Flux<em>Share</em>
         </div>
         <nav>
           {tabs.map((title, i) => {
             const Icon = icons[i];
+
             return (
               <button
                 key={title}
@@ -507,7 +507,6 @@ function App() {
             );
           })}
         </nav>
-        <img className="signature" src="/brand/glxv.svg" alt="GLXV" />
       </header>
       <main>
         <div className="wrap" key={tab}>
@@ -533,15 +532,18 @@ function App() {
           {tab === 0 &&
             (!status && !busy ? (
               <section className="compose">
-                {!items.length ? (
-                  <div className={"drop " + (drag ? "over" : "")}>
-                    <Cat />
-                    <h1>
-                      {drag
-                        ? "Solte para selecionar"
-                        : "Arraste seus arquivos aqui"}
-                    </h1>
-                    <p>Compartilhe por link direto, sem armazenar na nuvem.</p>
+                <div className={"drop" + (drag ? " over" : "")}>
+                  <Mascot
+                    mode={drag ? "think" : items.length ? "ready" : "sleep"}
+                  />
+                  <h1>
+                    {drag
+                      ? "Solte aqui"
+                      : items.length
+                        ? "Pronto para enviar"
+                        : "Arraste arquivos aqui"}
+                  </h1>
+                  {!items.length ? (
                     <div className="actions">
                       <button className="primary" onClick={() => browse()}>
                         <FilePlus2 />
@@ -555,40 +557,53 @@ function App() {
                         Escolher pasta
                       </button>
                     </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="line title">
-                      <h1>Pronto para enviar</h1>
-                      <button onClick={reset}>
+                  ) : (
+                    <>
+                      <div className="list">
+                        {items.map((f) => (
+                          <div className="row" key={f.path}>
+                            {f.isDir ? <FolderOpen /> : <File />}
+                            <b className="grow">{f.name}</b>
+                            <code>
+                              {f.isDir ? "Pasta · ZIP" : bytes(f.size)}
+                            </code>
+                            <button
+                              aria-label={"Remover " + f.name}
+                              onClick={() =>
+                                setItems(items.filter((i) => i !== f))
+                              }
+                            >
+                              <X />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {items.length > 0 && (
+                    <div className="actions">
+                      <button className="primary" onClick={share}>
+                        <Upload />
+                        Criar link
+                        {items.every((x) => !x.isDir) && " · " + bytes(total)}
+                      </button>
+                      <button className="secondary" onClick={reset}>
                         <X />
                         Limpar
                       </button>
                     </div>
-                    <div className="list">
-                      {items.map((f) => (
-                        <div className="row" key={f.path}>
-                          {f.isDir ? <FolderOpen /> : <File />}
-                          <b className="grow">{f.name}</b>
-                          <code>{f.isDir ? "Pasta · ZIP" : bytes(f.size)}</code>
-                          <button
-                            aria-label={"Remover " + f.name}
-                            onClick={() =>
-                              setItems(items.filter((i) => i !== f))
-                            }
-                          >
-                            <X />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
+                  )}
+                </div>
                 <div className="options">
                   <div className="switch">
                     {["Internet", "Rede local"].map((l, i) => (
                       <button
                         key={l}
+                        title={
+                          i
+                            ? "HTTP sem criptografia. Use uma rede confiável."
+                            : "Link público pelo Cloudflare"
+                        }
                         aria-pressed={opts.lan === !!i}
                         onClick={() => configure({ lan: !!i })}
                       >
@@ -603,58 +618,46 @@ function App() {
                   >
                     <SlidersHorizontal />
                     Acesso e limites {password && <LockKeyhole />}
+                    {opts.limit || opts.minutes || opts.kib ? (
+                      <strong className="configured">●</strong>
+                    ) : null}
                     <ChevronDown />
                   </button>
                 </div>
-                <small className="hint">
-                  {opts.lan
-                    ? "Somente na sua rede · HTTP sem criptografia. Use uma rede confiável."
-                    : "Link público via Cloudflare · Mantenha o aplicativo aberto."}
-                  {opts.minutes > 0 ? " · " + opts.minutes + " min" : ""}
-                  {opts.limit > 0
-                    ? " · " +
-                      opts.limit +
-                      (opts.limit === 1 ? " download" : " downloads")
-                    : ""}
-                  {opts.kib > 0 ? " · " + opts.kib + " KiB/s" : ""}
-                </small>
                 {limits && controls}
-                {items.length > 0 && (
-                  <button className="primary wide" onClick={share}>
-                    <Upload />
-                    Criar link{" "}
-                    {items.every((x) => !x.isDir) && " · " + bytes(total)}
-                  </button>
-                )}
               </section>
             ) : (
               <section>
                 {busy ||
                 (live && !status?.url && status?.phase !== "draining") ? (
                   <div className="loading">
-                    <Cat />
-                    <h1>{stage}</h1>
-                    <p>{name}</p>
-                    <LoaderCircle className="spin" />
+                    <Mascot mode="think" />
+                    <div className="actions">
+                      <LoaderCircle className="spin" />
+                      {stage}
+                    </div>
                   </div>
                 ) : (
                   <>
-                    <div className="title line">
+                    <div className="title line session">
+                      <img src="/brand/mascot.svg#awake" alt="" />
                       <h1>{stage}</h1>
+                      {status?.expires && live ? (
+                        <code>Até {clock(status.expires)}</code>
+                      ) : null}
                       {status?.url && (
                         <button className="danger" onClick={stop}>
                           <Square />
                           Encerrar
                         </button>
                       )}
-                      {status?.expires && live ? (
-                        <code>Expira às {clock(status.expires)}</code>
-                      ) : null}
                     </div>
-                    <p className="filename">
-                      {name} · {opts.lan ? "Rede local" : "Internet"}{" "}
-                      {password && " · Com senha"}
-                    </p>
+                    <div className="row">
+                      <File />
+                      <b className="grow">{name}</b>
+                      <code>{opts.lan ? "LAN" : "Internet"}</code>
+                      {password && <LockKeyhole />}
+                    </div>
                     {status?.error && <div role="alert">{status.error}</div>}
                     {status?.dnsNotice && status.url && (
                       <small>
@@ -747,7 +750,7 @@ function App() {
                   </button>
                 )}
               </div>
-              <p>Últimos 100 compartilhamentos neste dispositivo.</p>
+
               {!history.length && (
                 <div className="empty">
                   <History />
@@ -780,10 +783,7 @@ function App() {
               <h1>Ajustes</h1>
               <h2>Preferências</h2>
               <label className="row">
-                <span className="grow">
-                  Notificações de download
-                  <small>Início, fim do envio e confirmação de gravação</small>
-                </span>
+                <span className="grow">Notificações de download</span>
                 <input
                   type="checkbox"
                   checked={opts.notify}
@@ -802,12 +802,7 @@ function App() {
                 />
               </label>
               <label className="row">
-                <span className="grow">
-                  Salvar histórico local
-                  <small>
-                    Nomes, datas e estatísticas, sem links nem senhas
-                  </small>
-                </span>
+                <span className="grow">Salvar histórico local</span>
                 <input
                   type="checkbox"
                   checked={opts.remember}
@@ -816,10 +811,7 @@ function App() {
               </label>
               {explorer?.supported && (
                 <label className="row">
-                  <span className="grow">
-                    Menu do Explorer
-                    <small>Preparar arquivos com o botão direito</small>
-                  </span>
+                  <span className="grow">Menu do Explorer</span>
                   <input
                     type="checkbox"
                     checked={explorer.enabled}
@@ -880,7 +872,7 @@ function App() {
       <footer>
         <span aria-live="polite">
           <i className={status?.url ? "green" : ""} />
-          {stage}
+          {live || busy ? stage : opts.lan ? "Rede local · HTTP" : "Internet"}
         </span>
         <span>v3.0.0</span>
       </footer>

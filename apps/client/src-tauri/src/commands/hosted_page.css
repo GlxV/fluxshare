@@ -6,7 +6,7 @@
   --ink: #101015;
   --line: #34333e;
   --muted: #b0adbf;
-  --accent: #b79bff;
+  --accent: #ac88ff;
   font:
     15px "Segoe UI",
     system-ui,
@@ -41,7 +41,6 @@ button {
 }
 .page {
   min-height: 100vh;
-  background: radial-gradient(ellipse at 15% 45%, #241e35, transparent 55%);
   padding: 0 5vw 46px;
 }
 .shell {
@@ -70,23 +69,20 @@ button {
   border-bottom: 1px solid var(--line);
 }
 .brand__mark {
-  width: 42px;
-  height: 42px;
-  padding: 6px;
-  background: var(--accent);
-  border-radius: 13px;
+  width: 56px;
+}
+.brand__name em {
+  color: var(--accent);
 }
 .brand__name {
   font: italic 700 27px/1 "Barlow Condensed";
   text-transform: uppercase;
 }
-.brand__subtle,
 .topbar__status,
 .file-list__item-meta,
 .file-list__copy,
 .detail-label,
-.preview-frame__eyebrow,
-.preview-frame__summary,
+.preview-frame__header,
 .meta-row,
 .utility-button,
 .status-card__eyebrow {
@@ -95,11 +91,7 @@ button {
     500 12px "IBM Plex Mono",
     monospace;
 }
-.brand__subtle {
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  margin-top: 3px;
-}
+
 .topbar__dot {
   width: 8px;
   height: 8px;
@@ -114,9 +106,9 @@ button {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   margin-top: clamp(30px, 9vh, 110px);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 12px;
   overflow: hidden;
-  background: #1b1b22;
+  background: #101015;
 }
 .viewer,
 .viewer__surface {
@@ -128,7 +120,7 @@ button {
   overflow: hidden;
 }
 .viewer {
-  background: radial-gradient(ellipse, #29243b, #15151d 80%);
+  background: #181820;
 }
 .viewer__surface {
   min-height: 390px;
@@ -202,7 +194,8 @@ h1 {
   gap: 10px;
 }
 .meta-row__item + .meta-row__item:before {
-  content: "·";
+  content: "/";
+  color: #ff344e;
   margin-right: 10px;
 }
 .actions {
@@ -315,10 +308,6 @@ input {
 .preview-frame {
   padding: 24px;
   overflow-wrap: anywhere;
-}
-.preview-frame__title {
-  font-size: 19px;
-  margin: 8px 0;
 }
 .preview-frame__header {
   border-bottom: 1px solid var(--line);
