@@ -12,6 +12,7 @@ export type Download = {
 export type Status = {
   id: string;
   dnsNotice: boolean;
+  componentProgress?: number | null;
   phase: string;
   url: string | null;
   views: number;
@@ -25,7 +26,7 @@ export type Status = {
 export type RecordRow = Pick<
   Status,
   "id" | "views" | "completed" | "traffic"
-> & { name: string; time: number; lan: boolean };
+> & { name: string; time: number; itemCount?: number; lan: boolean };
 export const defaults = {
   minutes: 0,
   limit: 0,
@@ -35,6 +36,7 @@ export const defaults = {
   remember: true,
 };
 export const phases: Record<string, string> = {
+  component: "Verificando cloudflared",
   starting: "Preparando servidor",
   connecting: "Conectando ao Cloudflare",
   dns: "Aguardando propagação do DNS",
@@ -44,10 +46,10 @@ export const phases: Record<string, string> = {
   failed: "Falha ao compartilhar",
   stopped: "Compartilhamento encerrado",
 };
-export function bytes(value: number) {
+export function bytes(value: number, locale = "pt-BR") {
   const i = Math.min(4, Math.floor(Math.log2(Math.max(1, value)) / 10));
   return (
-    (value / 1024 ** i).toLocaleString("pt-BR", { maximumFractionDigits: 1 }) +
+    (value / 1024 ** i).toLocaleString(locale, { maximumFractionDigits: 1 }) +
     " " +
     ["B", "KiB", "MiB", "GiB", "TiB"][i]
   );

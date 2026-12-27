@@ -40,7 +40,7 @@ import {
   Item,
   RecordRow,
   Status,
-  bytes,
+  bytes as formatBytes,
   defaults,
   phases,
   upsert,
@@ -48,19 +48,20 @@ import {
   load,
   write,
 } from "./lib/share";
-import { checkForUpdates } from "./lib/update";
+import { type Language, translate } from "./lib/i18n";
+import { useUpdates } from "./lib/update";
 import "./style.css";
 
 const icons = [Upload, History, Settings2];
 const tabs = ["Compartilhar", "Histórico", "Ajustes"];
 
 const desktop = "__TAURI_IPC__" in window;
-const stamp = (time: number) =>
-  new Date(time).toLocaleString("pt-BR", {
+const stamp = (time: number, locale: Language) =>
+  new Date(time).toLocaleString(locale, {
     dateStyle: "short",
     timeStyle: "short",
   });
-const clock = (time: number) => new Date(time).toLocaleTimeString("pt-BR");
+
 const ask = async () =>
   (await isPermissionGranted()) || (await requestPermission()) === "granted";
 function Mascot({ mode }: { mode: "sleep" | "think" | "ready" }) {
@@ -89,6 +90,18 @@ function Mascot({ mode }: { mode: "sleep" | "think" | "ready" }) {
   );
 }
 function App() {
+  const [lang, setLang] = useState<Language>(() =>
+    load<string>("flux3-language", "pt-BR") === "en" ? "en" : "pt-BR",
+  );
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    write("flux3-language", lang);
+  }, [lang]);
+  const t = (s: string) => translate(lang, s);
+  const clock = (time: number) => new Date(time).toLocaleTimeString(lang);
+  const bytes = (value: number) => formatBytes(value, lang);
+  const updates = useUpdates(desktop);
+
   const [tab, setTab] = useState(0),
     [items, setItems] = useState<Item[]>([]),
     [status, setStatus] = useState<Status | null>(null);
@@ -107,10 +120,9 @@ function App() {
     [toast, setToast] = useState(""),
     [speed, setSpeed] = useState<Record<string, number>>({});
   const [explorer, setExplorer] = useState<{
-      supported: boolean;
-      enabled: boolean;
-    }>(),
-    [version, setVersion] = useState("");
+    supported: boolean;
+    enabled: boolean;
+  }>();
   const [pending, setPending] = useState<string[]>([]);
   const current = useRef(status),
     selection = useRef(items),
@@ -123,7 +135,8 @@ function App() {
   selection.current = items;
   prefs.current = opts;
   const live = !!status && !["stopped", "failed"].includes(status.phase);
-  const name = items.length === 1 ? items[0].name : items.length + " arquivos";
+  const name =
+    items.length === 1 ? items[0].name : items.length + " " + t("arquivos");
   const total = items.reduce((n, x) => n + x.size, 0);
   const configure = (change: Partial<typeof opts>) =>
     setOpts((prev) => ({ ...prev, ...change }));
@@ -152,6 +165,7 @@ function App() {
         lan: o.lan,
         time: start.current,
         name: files.length === 1 ? files[0].name : files.length + " arquivos",
+        itemCount: files.length,
       };
       setHistory((h) =>
         h[0]?.id === row.id &&
@@ -173,7 +187,12 @@ function App() {
         tracked.current.add(k);
         if (o.notify)
           try {
-            sendNotification({ title: "FluxShare · " + event, body: d.name });
+            sendNotification({
+              title:
+                "FluxShare · " +
+                translate(load<Language>("flux3-language", "pt-BR"), event),
+              body: d.name,
+            });
           } catch {
             setToast(event);
           }
@@ -384,13 +403,13 @@ function App() {
     max: number,
   ) => (
     <label>
-      {text}
+      {t(text)}
       <input
         type="number"
         min="0"
         max={max}
         value={opts[key] || ""}
-        placeholder="Sem limite"
+        placeholder={t("Sem limite")}
         onChange={(e) =>
           configure({
             [key]: Math.max(
@@ -408,13 +427,13 @@ function App() {
       {numeric("limit", "Downloads completos", 100000)}
       {numeric("kib", "Upload (KiB/s)", 1000000)}
       <label>
-        Senha desta sessão
+        {t("Senha desta sessão")}
         <input
           autoComplete="new-password"
           type="password"
           maxLength={60}
           value={password}
-          placeholder="Opcional"
+          placeholder={t("Opcional")}
           onChange={(e) => setPassword(e.target.value)}
         />
       </label>
@@ -424,7 +443,7 @@ function App() {
           checked={opts.limit === 1}
           onChange={(e) => configure({ limit: e.target.checked ? 1 : 0 })}
         />{" "}
-        Encerrar após o primeiro download
+        {t("Encerrar após o primeiro download")}
       </label>
     </div>
   );
@@ -440,7 +459,7 @@ function App() {
           <div key={label}>
             <small>
               <Icon />
-              {label}
+              {t(label)}
             </small>
             <b>{value}</b>
           </div>
@@ -449,8 +468,8 @@ function App() {
       {!status.downloads.length && (
         <p className="quiet">
           {live
-            ? "Aguardando o primeiro download"
-            : "Nenhum download registrado"}
+            ? t("Aguardando o primeiro download")
+            : t("Nenhum download registrado")}
         </p>
       )}
       {[...status.downloads].reverse().map((d, i) => (
@@ -459,7 +478,7 @@ function App() {
           <div className="grow">
             <b>{d.name}</b>
             <small>
-              Download {status.downloads.length - i} · {label(d)}{" "}
+              Download {status.downloads.length - i} · {t(label(d))}{" "}
               {d.active && " · " + bytes(speed[d.id] || 0) + "/s"}
             </small>
             <progress
@@ -476,21 +495,23 @@ function App() {
   );
   const logs = (
     <details>
-      <summary>Registro técnico</summary>
+      <summary>{t("Registro técnico")}</summary>
       <pre>
         {status?.logs
           .map(
             (l) =>
               clock(Number(l.split(" ")[0])) +
               "  " +
-              l.slice(l.indexOf(" ") + 1),
+              t(l.slice(l.indexOf(" ") + 1)),
           )
-          .join("\n") || "Nenhum evento nesta sessão."}
+          .join("\n") || t("Nenhum evento nesta sessão.")}
       </pre>
     </details>
   );
   const stage =
-    busy || phases[status?.phase || ""] || "Pronto para compartilhar";
+    status?.phase === "component" && status.componentProgress != null
+      ? t("Baixando cloudflared") + " · " + status.componentProgress + "%"
+      : t(busy || phases[status?.phase || ""] || "Pronto para compartilhar");
   return (
     <div className="app">
       <header>
@@ -505,7 +526,7 @@ function App() {
                 onClick={() => setTab(i)}
               >
                 <Icon />
-                {title}
+                {t(title)}
               </button>
             );
           })}
@@ -515,19 +536,24 @@ function App() {
         <div className="wrap" key={tab}>
           {error && (
             <div role="alert">
-              {error}
-              <button aria-label="Fechar" onClick={() => setError("")}>
+              {t(error)}
+              <button aria-label={t("Fechar")} onClick={() => setError("")}>
                 <X />
               </button>
             </div>
           )}
           {pending.length > 0 && (
             <div className="row">
-              <span className="grow">{pending.length} item(ns) na fila</span>
+              <span className="grow">
+                {pending.length} {t("item(ns) na fila")}
+              </span>
               {!live && !busy && (
-                <button onClick={reset}>Preparar seleção</button>
+                <button onClick={reset}>{t("Preparar seleção")}</button>
               )}
-              <button aria-label="Limpar fila" onClick={() => setPending([])}>
+              <button
+                aria-label={t("Limpar fila")}
+                onClick={() => setPending([])}
+              >
                 <X />
               </button>
             </div>
@@ -541,23 +567,23 @@ function App() {
                   />
                   <h1>
                     {drag
-                      ? "Solte aqui"
+                      ? t("Solte aqui")
                       : items.length
-                        ? "Pronto para enviar"
-                        : "Arraste arquivos aqui"}
+                        ? t("Pronto para enviar")
+                        : t("Arraste arquivos aqui")}
                   </h1>
                   {!items.length ? (
                     <div className="actions">
                       <button className="primary" onClick={() => browse()}>
                         <FilePlus2 />
-                        Escolher arquivos
+                        {t("Escolher arquivos")}
                       </button>
                       <button
                         className="secondary"
                         onClick={() => browse(true)}
                       >
                         <FolderOpen />
-                        Escolher pasta
+                        {t("Escolher pasta")}
                       </button>
                     </div>
                   ) : (
@@ -568,10 +594,10 @@ function App() {
                             {f.isDir ? <FolderOpen /> : <File />}
                             <b className="grow">{f.name}</b>
                             <code>
-                              {f.isDir ? "Pasta · ZIP" : bytes(f.size)}
+                              {f.isDir ? t("Pasta · ZIP") : bytes(f.size)}
                             </code>
                             <button
-                              aria-label={"Remover " + f.name}
+                              aria-label={t("Remover") + " " + f.name}
                               onClick={() =>
                                 setItems(items.filter((i) => i !== f))
                               }
@@ -587,12 +613,12 @@ function App() {
                     <div className="actions">
                       <button className="primary" onClick={share}>
                         <Upload />
-                        Criar link
+                        {t("Criar link")}
                         {items.every((x) => !x.isDir) && " · " + bytes(total)}
                       </button>
                       <button className="secondary" onClick={reset}>
                         <X />
-                        Limpar
+                        {t("Limpar")}
                       </button>
                     </div>
                   )}
@@ -604,14 +630,16 @@ function App() {
                         key={l}
                         title={
                           i
-                            ? "HTTP sem criptografia. Use uma rede confiável."
-                            : "Link público pelo Cloudflare"
+                            ? t(
+                                "HTTP sem criptografia. Use uma rede confiável.",
+                              )
+                            : t("Link público pelo Cloudflare")
                         }
                         aria-pressed={opts.lan === !!i}
                         onClick={() => configure({ lan: !!i })}
                       >
                         {i ? <Monitor /> : <Globe2 />}
-                        {l}
+                        {t(l)}
                       </button>
                     ))}
                   </div>
@@ -620,7 +648,7 @@ function App() {
                     onClick={() => setLimits(!limits)}
                   >
                     <SlidersHorizontal />
-                    Acesso e limites {password && <LockKeyhole />}
+                    {t("Acesso e limites")} {password && <LockKeyhole />}
                     {opts.limit || opts.minutes || opts.kib ? (
                       <strong className="configured">●</strong>
                     ) : null}
@@ -639,6 +667,14 @@ function App() {
                       <LoaderCircle className="spin" />
                       {stage}
                     </div>
+                    {status?.phase === "component" &&
+                      status.componentProgress != null && (
+                        <progress
+                          aria-label={stage}
+                          value={status.componentProgress}
+                          max="100"
+                        />
+                      )}
                   </div>
                 ) : (
                   <>
@@ -646,12 +682,14 @@ function App() {
                       <img src="/brand/mascot.svg#awake" alt="" />
                       <h1>{stage}</h1>
                       {status?.expires && live ? (
-                        <code>Até {clock(status.expires)}</code>
+                        <code>
+                          {t("Até")} {clock(status.expires)}
+                        </code>
                       ) : null}
                       {status?.url && (
                         <button className="danger" onClick={stop}>
                           <Square />
-                          Encerrar
+                          {t("Encerrar")}
                         </button>
                       )}
                     </div>
@@ -661,19 +699,19 @@ function App() {
                       <code>{opts.lan ? "LAN" : "Internet"}</code>
                       {password && <LockKeyhole />}
                     </div>
-                    {status?.error && <div role="alert">{status.error}</div>}
+                    {status?.error && <div role="alert">{t(status.error)}</div>}
                     {status?.dnsNotice && status.url && (
                       <small>
-                        Verificado pelo DNS da Cloudflare. O DNS desta rede
-                        ainda não reconhece o endereço. Pode levar alguns
-                        minutos para abrir aqui.
+                        {t(
+                          "Verificado pelo DNS da Cloudflare. O DNS desta rede ainda não reconhece o endereço. Pode levar alguns minutos para abrir aqui.",
+                        )}
                       </small>
                     )}
                     {status?.url && (
                       <div className="linkbox">
                         <div className="grow">
                           <small>
-                            {opts.lan ? "ENDEREÇO LOCAL" : "LINK PÚBLICO"}
+                            {opts.lan ? t("ENDEREÇO LOCAL") : t("LINK PÚBLICO")}
                           </small>
                           <input
                             aria-label="Link"
@@ -684,13 +722,13 @@ function App() {
                           <div className="actions">
                             <button className="primary" onClick={copy}>
                               <Copy />
-                              Copiar link
+                              {t("Copiar link")}
                             </button>
                             <button
                               className="secondary"
                               onClick={() => open(status.url!).catch(fail)}
                             >
-                              Abrir
+                              {t("Abrir")}
                               <ArrowUpRight />
                             </button>
                           </div>
@@ -708,18 +746,18 @@ function App() {
                   {status?.url ? null : live || busy ? (
                     <button className="danger" onClick={stop}>
                       <Square />
-                      {status?.url ? "Encerrar" : "Cancelar"}
+                      {status?.url ? t("Encerrar") : t("Cancelar")}
                     </button>
                   ) : (
                     <div className="actions">
                       <button onClick={reset}>
                         <Plus />
-                        Novo envio
+                        {t("Novo envio")}
                       </button>
                       <button className="primary" onClick={share}>
                         {status?.error
-                          ? "Tentar novamente"
-                          : "Compartilhar de novo"}
+                          ? t("Tentar novamente")
+                          : t("Compartilhar de novo")}
                       </button>
                     </div>
                   )}
@@ -732,7 +770,7 @@ function App() {
                       setLimits(true);
                     }}
                   >
-                    Editar seleção e limites
+                    {t("Editar seleção e limites")}
                   </button>
                 )}
               </section>
@@ -740,7 +778,7 @@ function App() {
           {tab === 1 && (
             <section>
               <div className="line title">
-                <h1>Histórico</h1>
+                <h1>{t("Histórico")}</h1>
                 {!!history.length && (
                   <button
                     onClick={() => {
@@ -749,7 +787,7 @@ function App() {
                     }}
                   >
                     <Trash2 />
-                    Limpar histórico
+                    {t("Limpar histórico")}
                   </button>
                 )}
               </div>
@@ -757,9 +795,9 @@ function App() {
               {!history.length && (
                 <div className="empty">
                   <History />
-                  <h2>Nenhum compartilhamento ainda</h2>
+                  <h2>{t("Nenhum compartilhamento ainda")}</h2>
                   <button className="secondary" onClick={() => setTab(0)}>
-                    Compartilhar arquivos
+                    {t("Compartilhar arquivos")}
                   </button>
                 </div>
               )}
@@ -767,14 +805,19 @@ function App() {
                 <div key={r.id} className="row">
                   {r.lan ? <Monitor /> : <Globe2 />}
                   <div className="grow">
-                    <b>{r.name}</b>
+                    <b>
+                      {r.itemCount && r.itemCount > 1
+                        ? r.itemCount + " " + t("arquivos")
+                        : r.name}
+                    </b>
                     <small>
-                      {stamp(r.time)} · {r.lan ? "Rede local" : "Internet"}
+                      {stamp(r.time, lang)} ·{" "}
+                      {r.lan ? t("Rede local") : "Internet"}
                     </small>
                   </div>
                   <small>
-                    {r.views} {r.views === 1 ? "acesso" : "acessos"} ·{" "}
-                    {r.completed} {r.completed === 1 ? "envio" : "envios"}
+                    {r.views} {r.views === 1 ? t("acesso") : t("acessos")} ·{" "}
+                    {r.completed} {r.completed === 1 ? t("envio") : t("envios")}
                   </small>
                   <code>{bytes(r.traffic)}</code>
                 </div>
@@ -783,10 +826,32 @@ function App() {
           )}
           {tab === 2 && (
             <section>
-              <h1>Ajustes</h1>
-              <h2>Preferências</h2>
+              <h1>{t("Ajustes")}</h1>
+              <h2>{t("Preferências")}</h2>
               <label className="row">
-                <span className="grow">Notificações de download</span>
+                <span className="grow">{t("Idioma")}</span>
+                <select
+                  value={lang}
+                  onChange={(e) =>
+                    setLang(e.target.value === "en" ? "en" : "pt-BR")
+                  }
+                >
+                  <option value="pt-BR">Português (Brasil)</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+              <label className="row">
+                <span className="grow">
+                  {t("Atualizar automaticamente ao fechar")}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={updates.auto}
+                  onChange={(e) => updates.toggle(e.target.checked)}
+                />
+              </label>
+              <label className="row">
+                <span className="grow">{t("Notificações de download")}</span>
                 <input
                   type="checkbox"
                   checked={opts.notify}
@@ -805,7 +870,7 @@ function App() {
                 />
               </label>
               <label className="row">
-                <span className="grow">Salvar histórico local</span>
+                <span className="grow">{t("Salvar histórico local")}</span>
                 <input
                   type="checkbox"
                   checked={opts.remember}
@@ -814,7 +879,7 @@ function App() {
               </label>
               {explorer?.supported && (
                 <label className="row">
-                  <span className="grow">Menu do Explorer</span>
+                  <span className="grow">{t("Menu do Explorer")}</span>
                   <input
                     type="checkbox"
                     checked={explorer.enabled}
@@ -829,32 +894,25 @@ function App() {
                   />
                 </label>
               )}
-              <h2>Compartilhamento</h2>
+              <h2>{t("Compartilhamento")}</h2>
               {live || busy ? (
-                <p>Encerre a sessão para alterar os limites.</p>
+                <p>{t("Encerre a sessão para alterar os limites.")}</p>
               ) : (
                 controls
               )}
-              <h2>FluxShare 3.0.0</h2>
+              <h2>FluxShare 3.1.0</h2>
               {logs}
               <div className="actions">
                 <button
                   className="secondary"
-                  onClick={async () => {
-                    setVersion("Verificando…");
-                    try {
-                      const info = await checkForUpdates();
-                      setVersion(
-                        info.hasUpdate
-                          ? "Versão " + info.latestVersion + " disponível"
-                          : "Você está na versão mais recente",
-                      );
-                    } catch {
-                      setVersion("Falha na consulta");
-                    }
-                  }}
+                  onClick={() => void updates.check()}
+                  disabled={updates.checking || !!updates.version}
                 >
-                  Verificar atualizações
+                  {t(
+                    updates.auto
+                      ? "Verificar atualizações"
+                      : "Buscar e instalar ao fechar",
+                  )}
                 </button>
                 <button
                   onClick={() =>
@@ -863,11 +921,13 @@ function App() {
                     )
                   }
                 >
-                  Versões
+                  {t("Versões")}
                   <ArrowUpRight />
                 </button>
               </div>
-              <p>{version}</p>
+              <p role="status">
+                {t(updates.message)} {updates.version}
+              </p>
             </section>
           )}
         </div>
@@ -875,14 +935,22 @@ function App() {
       <footer>
         <span aria-live="polite">
           <i className={status?.url ? "green" : ""} />
-          {live || busy ? stage : opts.lan ? "Rede local · HTTP" : "Internet"}
+          {live || busy
+            ? stage
+            : opts.lan
+              ? t("Rede local · HTTP")
+              : "Internet"}
         </span>
-        <span>v3.0.0</span>
+        <span>
+          {updates.version &&
+            t("Instalar ao fechar") + " · " + updates.version + " / "}
+          v3.1.0
+        </span>
       </footer>
       {toast && (
         <div className="toast" role="status">
           <Check />
-          {toast}
+          {t(toast)}
         </div>
       )}
     </div>

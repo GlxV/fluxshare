@@ -1,12 +1,14 @@
 [package]
 name = "fluxshare"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 description = "FluxShare Tauri backend"
 authors = ["FluxShare Team"]
 license = "GPL-3.0-or-later"
 
 [dependencies]
+sha2 = "0.10"
+semver = "1"
 async-stream = "0.3"
 subtle = "2"
 anyhow = "1"
@@ -29,6 +31,8 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter", "json"] }
 url = "2"
 which = "4"
+ring = "0.17"
+tempfile = "3"
 walkdir = "2"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 # opcional: só se realmente usar
@@ -43,7 +47,6 @@ tauri-build = { version = "1", features = [] }
 
 [dev-dependencies]
 rand = "0.8"
-tempfile = "3"
 
 [features]
 default = ["custom-protocol"]

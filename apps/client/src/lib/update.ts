@@ -1,80 +1,50 @@
-import { getVersion } from "@tauri-apps/api/app";
-import { resolveTrustedReleaseUrl } from "./externalUrl";
+import { invoke } from "@tauri-apps/api/tauri";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { load, write } from "./share";
 
-export interface UpdateInfo {
-  hasUpdate: boolean;
-  currentVersion: string;
-  latestVersion: string;
-  releaseUrl: string;
-  releaseNotes?: string;
-}
-
-const RELEASES_ENDPOINT = "https://api.github.com/repos/GlxV/fluxshare/releases/latest";
-const RELEASES_PAGE = "https://github.com/GlxV/fluxshare/releases";
-
-function normalizeVersion(version: string) {
-  return version.replace(/^v/i, "").trim();
-}
-
-function toSemverParts(version: string) {
-  return normalizeVersion(version)
-    .split(".")
-    .map((value) => {
-      const parsed = Number.parseInt(value, 10);
-      return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-    });
-}
-
-function compareSemver(a: string, b: string): number {
-  const aParts = toSemverParts(a);
-  const bParts = toSemverParts(b);
-  const length = Math.max(aParts.length, bParts.length, 3);
-  for (let index = 0; index < length; index += 1) {
-    const aVal = aParts[index] ?? 0;
-    const bVal = bParts[index] ?? 0;
-    if (aVal > bVal) return 1;
-    if (aVal < bVal) return -1;
-  }
-  return 0;
-}
-
-export async function checkForUpdates(): Promise<UpdateInfo> {
-  let currentVersion = "0.0.0";
-  try {
-    currentVersion = normalizeVersion(await getVersion());
-  } catch (error) {
-    console.warn("fluxshare:update", "failed to read current version", error);
-  }
-
-  try {
-    const response = await fetch(RELEASES_ENDPOINT, {
-      headers: { Accept: "application/vnd.github+json" },
-    });
-    if (!response.ok) {
-      throw new Error(`GitHub API respondeu ${response.status}`);
+export function useUpdates(desktop: boolean) {
+  const [auto, setAuto] = useState(() => load("flux3-auto-update", true));
+  const [message, setMessage] = useState("");
+  const [version, setVersion] = useState("");
+  const [checking, setChecking] = useState(false);
+  const request = useRef(0);
+  const check = useCallback(async () => {
+    const id = ++request.current;
+    setChecking(true);
+    setMessage("Verificando…");
+    try {
+      const value = await invoke<string | null>("check_update");
+      if (id !== request.current) return;
+      const next = typeof value === "string" ? value : "";
+      setVersion(next);
+      setMessage(
+        next ? "Instalar ao fechar" : "Você está na versão mais recente",
+      );
+    } catch {
+      if (id === request.current) setMessage("Falha na consulta");
+    } finally {
+      if (id === request.current) setChecking(false);
     }
-
-    const data = (await response.json()) as {
-      tag_name?: string;
-      html_url?: string;
-      body?: string;
-    };
-
-    const latestVersion = normalizeVersion(data?.tag_name ?? "");
-    const releaseUrl = resolveTrustedReleaseUrl(data?.html_url) ?? RELEASES_PAGE;
-    const releaseNotes = data?.body?.trim() ? data.body : undefined;
-    const versionToCompare = latestVersion || currentVersion;
-    const hasUpdate = compareSemver(versionToCompare, currentVersion) > 0;
-
-    return {
-      hasUpdate,
-      currentVersion,
-      latestVersion: versionToCompare,
-      releaseUrl,
-      releaseNotes,
-    };
-  } catch (error) {
-    console.error("fluxshare:update", error);
-    throw error
+  }, []);
+  useEffect(() => {
+    if (!desktop || !auto) return;
+    void check();
+    const timer = window.setInterval(check, 12 * 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [desktop, auto, check]);
+  function toggle(enabled: boolean) {
+    write("flux3-auto-update", enabled);
+    setAuto(enabled);
+    if (!enabled) {
+      request.current++;
+      setChecking(false);
+      setMessage("");
+      setVersion("");
+      if (desktop)
+        void invoke("cancel_update").catch(() =>
+          setMessage("Falha na consulta"),
+        );
+    }
   }
+  return { auto, checking, message, version, check, toggle };
 }

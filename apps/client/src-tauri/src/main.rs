@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands {
+    pub mod distribution;
     pub mod explorer;
     pub mod files;
     pub mod hosted_page;
@@ -11,6 +12,7 @@ mod commands {
 }
 
 use commands::{
+    distribution::{cancel_update, check_update, Updates},
     explorer::{
         get_explorer_integration_status, set_explorer_context_menu_enabled,
         sync_explorer_integration,
@@ -85,12 +87,16 @@ fn main() {
         tracing::error!(?error, "single_instance_server_start_failed");
     }
 
+    let updates = Updates::default();
     tauri::Builder::default()
+        .manage(updates.clone())
         .manage(settings_manager.clone())
         .manage(launch_manager.clone())
         .manage(tunnel_manager.clone())
         .invoke_handler(tauri::generate_handler![
             inspect_path,
+            check_update,
+            cancel_update,
             cancel_import,
             prepare_folder_archive,
             start_host,
@@ -119,6 +125,7 @@ fn main() {
             if matches!(event, tauri::RunEvent::Exit) {
                 tunnel_manager.cancel();
                 tunnel_manager.wait_for_shutdown();
+                updates.apply_on_exit();
             }
         });
 }

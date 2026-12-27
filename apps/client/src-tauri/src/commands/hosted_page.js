@@ -41,9 +41,12 @@
 
         try {
           const copied = await copyText(text);
-          flashLabel(node, copied ? "Copiado" : "Falha ao copiar");
+          flashLabel(
+            node,
+            copied ? pageLabel("Copiado") : pageLabel("Falha ao copiar"),
+          );
         } catch (_error) {
-          flashLabel(node, "Falha ao copiar");
+          flashLabel(node, pageLabel("Falha ao copiar"));
         }
       });
     });
@@ -63,7 +66,7 @@ for (const anchor of document.querySelectorAll("a[download]")) {
   });
   if (!window.showSaveFilePicker) continue;
   const save = document.createElement("button");
-  save.textContent = "Salvar como…";
+  save.textContent = pageLabel("Salvar como…");
   save.className = "utility-button";
   const actions = anchor.closest(".actions");
   if (actions) actions.querySelector(".utility-row").append(save);
@@ -76,16 +79,18 @@ for (const anchor of document.querySelectorAll("a[download]")) {
       const file = await showSaveFilePicker({ suggestedName: anchor.download });
       const response = await fetch(path + "?ticket=" + key);
       if (!response.ok || !response.body) throw Error("Download indisponível");
-      save.textContent = "Salvando…";
+      save.textContent = pageLabel("Salvando…");
       await response.body.pipeTo(await file.createWritable());
-      save.textContent = "Salvo";
+      save.textContent = pageLabel("Salvo");
       await fetch(base + "/receipt/" + id + "-" + key, {
         method: "POST",
         keepalive: true,
       }).catch(() => {});
     } catch (e) {
       save.textContent =
-        e.name === "AbortError" ? "Salvar como…" : "Falha · tentar novamente";
+        e.name === "AbortError"
+          ? pageLabel("Salvar como…")
+          : pageLabel("Falha · tentar novamente");
     } finally {
       save.disabled = false;
     }

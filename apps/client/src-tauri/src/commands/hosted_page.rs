@@ -68,6 +68,7 @@ pub struct HostedPreviewDocument {
 }
 
 const HOSTED_PAGE_STYLES: &str = include_str!("hosted_page.css");
+const LANGUAGE_SCRIPT: &str = include_str!("hosted_language.js");
 const HOSTED_PAGE_SCRIPT: &str = include_str!("hosted_page.js");
 
 fn escape_html(value: &str) -> String {
@@ -239,6 +240,7 @@ fn render_page_shell(title: &str, topbar: &str, body: &str) -> String {
         {body}
       </div>
     </div>
+    <script>{LANGUAGE_SCRIPT}</script>
     <script>{HOSTED_PAGE_SCRIPT}</script>
   </body>
 </html>"##
@@ -258,6 +260,7 @@ fn render_preview_shell(title: &str, body: &str) -> String {
   </head>
   <body class="preview-frame-body">
     {body}
+    <script>{LANGUAGE_SCRIPT}</script>
   </body>
 </html>"##
     )
@@ -656,6 +659,21 @@ pub fn render_files(files: &[HostedPageFile], limited: bool) -> String {
     render_page_shell(&title, &topbar, &body)
 }
 
+pub fn login(path: &str, failed: bool) -> String {
+    let note = if failed {
+        "Senha incorreta. Tente novamente."
+    } else {
+        "Peça a senha a quem compartilhou este link."
+    };
+    render_page_shell(
+        "Acesso protegido",
+        &render_topbar(None, "Protegido", false),
+        &format!(
+            r#"<main class="status-layout"><form method="post" action="{path}" class="status-card"><img width="86" src="/brand/mascot.svg#awake" alt=""><h1>Arquivo protegido</h1><p>{note}</p><input name="password" autofocus type="password" aria-label="Senha" required placeholder="Senha"><button class="button button--primary">Acessar arquivos</button></form></main>"#
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,8 +732,10 @@ mod tests {
             base_path: "/share".to_string(),
         }]);
 
-        assert!(html.contains("Baixar arquivo"));
-        assert!(html.contains("Copiar nome"));
+        // Only test the rendered markup, not strings in the localization dictionary.
+        let html = html.split("<script>").next().unwrap();
+        assert!(html.contains(">Baixar arquivo</a>"));
+        assert!(html.contains(">Copiar nome</button>"));
         assert!(!html.contains("Prévia indisponível"));
     }
 
@@ -753,19 +773,4 @@ mod tests {
 
         assert!(html.contains("/share-abc/download/11"));
     }
-}
-
-pub fn login(path: &str, failed: bool) -> String {
-    let note = if failed {
-        "Senha incorreta. Tente novamente."
-    } else {
-        "Peça a senha a quem compartilhou este link."
-    };
-    render_page_shell(
-        "Acesso protegido",
-        &render_topbar(None, "Protegido", false),
-        &format!(
-            r#"<main class="status-layout"><form method="post" action="{path}" class="status-card"><img width="86" src="/brand/mascot.svg#awake" alt=""><h1>Arquivo protegido</h1><p>{note}</p><input name="password" autofocus type="password" aria-label="Senha" required placeholder="Senha"><button class="button button--primary">Acessar arquivos</button></form></main>"#
-        ),
-    )
 }

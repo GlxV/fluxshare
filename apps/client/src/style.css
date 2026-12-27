@@ -459,20 +459,20 @@ footer i {
 .activity > small {
   margin-top: 12px;
 }
-.transfer progress {
+:is(.transfer, .loading) progress {
   width: 100%;
   height: 4px;
   appearance: none;
   border: none;
   background: var(--line);
 }
-.transfer progress::-webkit-progress-bar {
+:is(.transfer, .loading) progress::-webkit-progress-bar {
   background: var(--line);
 }
-.transfer progress::-webkit-progress-value {
+:is(.transfer, .loading) progress::-webkit-progress-value {
   background: var(--accent);
 }
-.transfer progress::-moz-progress-bar {
+:is(.transfer, .loading) progress::-moz-progress-bar {
   background: var(--accent);
 }
 h2 {
@@ -654,4 +654,18 @@ pre {
   .drop h1 {
     font-size: 24px;
   }
+}
+
+.loading progress {
+  max-width: 240px;
+}
+select {
+  background: #15151b;
+  color: inherit;
+  border: 1px solid #43434e;
+  font: inherit;
+  padding: 8px;
+}
+select:focus-visible {
+  outline: 2px solid var(--accent);
 }

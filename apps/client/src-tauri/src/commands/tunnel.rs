@@ -30,7 +30,6 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
-use which::which;
 use zip::ZipArchive;
 
 use super::hosted_page::{
@@ -1112,6 +1111,7 @@ pub struct Status {
     error: Option<String>,
     expires: u64,
     dns_notice: bool,
+    component_progress: Option<u8>,
     views: u64,
     traffic: u64,
     completed: u32,
@@ -1660,14 +1660,28 @@ async fn run_server(session: TunnelManager) -> Result<(), String> {
             session.inner.lock().open(format!("{origin}/{share}/"));
             return std::future::pending::<Result<(), String>>().await;
         }
+        session
+            .inner
+            .lock()
+            .phase("component", "Verificando cloudflared");
+        let binary = super::distribution::cloudflared(|percent| {
+            session.inner.lock().status.component_progress = Some(percent);
+        })
+        .await
+        .map_err(|e| {
+            tracing::warn!(?e, "cloudflared_setup");
+            "Não foi possível preparar o cloudflared. Verifique a conexão ou use Rede local."
+                .to_string()
+        })?;
+        session.inner.lock().status.component_progress = None;
         for attempt in 0..=1 {
             if attempt == 1 {
                 let mut s = session.inner.lock();
                 s.status.url = None;
                 s.phase("connecting", "Reconectando ao Cloudflare");
             }
-            let result = cloud(&client, &origin, &share, &session).await;
-            if attempt == 1 || result.as_ref().is_err_and(|e| e.contains("instalado")) {
+            let result = cloud(&client, &origin, &share, &session, &binary).await;
+            if attempt == 1 {
                 return result;
             }
             {
@@ -1811,14 +1825,12 @@ async fn cloud(
     origin: &str,
     share: &str,
     session: &TunnelManager,
+    binary: &std::path::Path,
 ) -> Result<(), String> {
     session
         .inner
         .lock()
         .phase("connecting", "Iniciando cloudflared");
-    let binary = which("cloudflared").map_err(|_| {
-        "Cloudflared não instalado ou fora do PATH. Use Rede local ou instale o cloudflared."
-    })?;
     let mut cmd = tokio::process::Command::new(binary);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW on every launch, including reconnects.
@@ -1855,15 +1867,30 @@ async fn cloud(
             .inner
             .lock()
             .phase("checking", "Verificando o servidor pelo túnel HTTPS");
-        let client = probe.as_ref().unwrap_or(client);
-        check(client, &base, 70, session).await?;
+        let verified_client = probe.as_ref().unwrap_or(client);
+        check(verified_client, &base, 70, session).await?;
         session
             .inner
             .lock()
             .open(format!("{}/{share}/", base.trim_end_matches('/')));
+        let mut monitor_at = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
-            sleep(Duration::from_secs(30)).await;
-            check(client, &base, 12, session).await?;
+            // The public URL can be available before this machine's DNS cache
+            // expires. Test the same health endpoint using the system resolver.
+            let waiting = session.inner.lock().status.dns_notice;
+            tokio::select! {
+                _ = tokio::time::sleep_until(monitor_at) => {
+                    check(verified_client,&base,12,session).await?;
+                    monitor_at=tokio::time::Instant::now()+Duration::from_secs(30);
+                }
+                _ = sleep(Duration::from_secs(6)), if waiting => {
+                    if let Ok(r)=client.get(format!("{}/health",base.trim_end_matches('/'))).send().await {
+                        if r.status().is_success() && r.text().await.is_ok_and(|body|body=="fluxshare-3-ready"){
+                            session.inner.lock().status.dns_notice=false;
+                        }
+                    }
+                }
+            }
         }
     };
     tokio::select! {
@@ -1907,6 +1934,182 @@ mod tests {
                 .build()
                 .unwrap(),
         )
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "Creates a short public Quick Tunnel for a synthetic test file only"]
+    async fn cloud_smoke() {
+        let root = std::env::var_os("FLUXSHARE_DATA_DIR").expect("Use isolated test data");
+        let temp = tempfile::tempdir_in(root).unwrap();
+        let path = temp.path().join("demo.txt");
+        let sample = b"FluxShare test 3.1";
+        fs::write(&path, sample).unwrap();
+        let session = prepare(
+            vec![path.to_string_lossy().into()],
+            Options {
+                minutes: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let task = tokio::spawn(supervise(session.clone()));
+        let download = async {
+            let mut last = String::new();
+            let link = loop {
+                let status = session.inner.lock().status.clone();
+                if last != status.phase {
+                    last = status.phase;
+                    eprintln!("phase: {last}");
+                }
+                if let Some(err) = status.error {
+                    panic!("{err}")
+                }
+                if let Some(url) = status.url {
+                    break url;
+                }
+                sleep(Duration::from_millis(100)).await;
+            };
+            let client = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap();
+            let hostname = url::Url::parse(&link)
+                .unwrap()
+                .host_str()
+                .unwrap()
+                .to_string();
+            let start = Instant::now();
+            let mut client = client;
+            let mut fallback = false;
+            for attempt in 0..=30 {
+                if attempt == 24 {
+                    eprintln!("Trying Cloudflare DNS while retaining TLS verification");
+                    if let Some(resolved) =
+                        public_probe(&client, &link, &TunnelManager::default()).await
+                    {
+                        client = resolved;
+                        fallback = true;
+                    }
+                }
+                match client.get(&link).send().await {
+                    Ok(r) if r.status() == 200 => {
+                        assert!(r.text().await.unwrap().contains("demo.txt"));
+                        break;
+                    }
+                    Ok(r) => eprintln!("Page status {}", r.status()),
+                    Err(e) => eprintln!(
+                        "Page connection error {}, DNS resolved: {}",
+                        e.is_connect(),
+                        tokio::net::lookup_host((hostname.as_str(), 443))
+                            .await
+                            .is_ok()
+                    ),
+                }
+                sleep(Duration::from_secs(3)).await;
+            }
+            eprintln!("Page probe elapsed {:?}", start.elapsed());
+            let r = client
+                .get(format!("{link}download/0"))
+                .send()
+                .await
+                .map_err(|e| e.without_url())
+                .unwrap();
+            assert_eq!(r.status(), 200);
+            assert_eq!(r.bytes().await.unwrap().as_ref(), sample);
+            assert!(session.inner.lock().status.views > 0);
+            if !fallback {
+                for _ in 0..15 {
+                    if !session.inner.lock().status.dns_notice {
+                        break;
+                    }
+                    sleep(Duration::from_secs(1)).await;
+                }
+                assert!(!session.inner.lock().status.dns_notice);
+            }
+            assert_eq!(session.inner.lock().status.completed, 1);
+        };
+        let outcome = tokio::time::timeout(Duration::from_secs(240), download).await;
+        session.inner.lock().closed = true;
+        task.await.unwrap();
+        outcome.unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    #[ignore = "Requires FLUXSHARE_TEST_DIR and 100 GB free for a loopback transfer"]
+    async fn large_transfer_from_test_directory() {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        const SIZE: u64 = 100_000_000_000;
+        let dir = tempfile::Builder::new()
+            .prefix("FluxShare-QA-")
+            .tempdir_in(std::env::var_os("FLUXSHARE_TEST_DIR").expect("Set FLUXSHARE_TEST_DIR"))
+            .unwrap();
+        let path = dir.path().join("transfer.bin");
+        let mut file = fs::File::create_new(&path).unwrap();
+        let mut block = vec![0u8; 4_000_000];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut block);
+        let start = std::time::Instant::now();
+        let mut expected = Sha256::new();
+        for n in 0..SIZE / block.len() as u64 {
+            block[..8].copy_from_slice(&n.to_le_bytes());
+            file.write_all(&block).unwrap();
+            expected.update(&block);
+            if (n + 1) % 2500 == 0 {
+                eprintln!("Wrote {} GB in {:?}", (n + 1) / 250, start.elapsed());
+            }
+        }
+        file.sync_all().unwrap();
+        drop(file);
+        let m = prepare(
+            vec![path.to_string_lossy().into()],
+            Options {
+                limit: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let link = format!(
+            "http://{}/{}/download/0?ticket=largefiletest123456",
+            listener.local_addr().unwrap(),
+            m.inner.lock().share_id.as_ref().unwrap()
+        );
+        let app = router(m.clone());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let start = std::time::Instant::now();
+        let mut received = Sha256::new();
+        let mut total = 0u64;
+        let mut milestone = 10_000_000_000u64;
+        for offset in [0, SIZE / 2] {
+            let client = Client::builder().no_proxy().build().unwrap();
+            let mut r = client
+                .get(&link)
+                .header("Range", format!("bytes={offset}-{}", offset + SIZE / 2 - 1))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), 206);
+            assert_eq!(r.content_length(), Some(SIZE / 2));
+            while let Some(data) = r.chunk().await.unwrap() {
+                total += data.len() as u64;
+                received.update(&data);
+                if total >= milestone {
+                    eprintln!("HTTP received {total} bytes in {:?}", start.elapsed());
+                    milestone += 10_000_000_000;
+                }
+            }
+            assert_eq!(total, offset + SIZE / 2);
+            let guard = m.inner.lock();
+            assert_eq!(guard.status.completed, if total == SIZE { 1 } else { 0 });
+            assert_eq!(guard.status.downloads[0].bytes, total);
+        }
+        assert_eq!(received.finalize(), expected.finalize());
+        eprintln!("SHA-256 matched for {total} bytes");
+        server.abort();
+        let _ = server.await;
+        dir.close().unwrap();
     }
     #[tokio::test]
     async fn views_preview_head_ranges_and_receipt() {
