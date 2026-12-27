@@ -1942,7 +1942,7 @@ mod tests {
         let root = std::env::var_os("FLUXSHARE_DATA_DIR").expect("Use isolated test data");
         let temp = tempfile::tempdir_in(root).unwrap();
         let path = temp.path().join("demo.txt");
-        let sample = b"FluxShare test 3.1";
+        let sample = b"FluxShare test 3.0";
         fs::write(&path, sample).unwrap();
         let session = prepare(
             vec![path.to_string_lossy().into()],

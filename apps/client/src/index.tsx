@@ -900,7 +900,7 @@ function App() {
               ) : (
                 controls
               )}
-              <h2>FluxShare 3.1.0</h2>
+              <h2>FluxShare 3.0.0</h2>
               {logs}
               <div className="actions">
                 <button
@@ -944,7 +944,7 @@ function App() {
         <span>
           {updates.version &&
             t("Instalar ao fechar") + " · " + updates.version + " / "}
-          v3.1.0
+          v3.0.0
         </span>
       </footer>
       {toast && (

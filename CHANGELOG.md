@@ -1,14 +1,11 @@
 # Changelog
 
-## [3.1.0]
+## [3.0.0]
 
 - Português e inglês no app e idioma do navegador na página do destinatário.
 - Preparação, verificação de integridade e recuperação automática do cloudflared para Windows x64.
 - Atualização do executável ao fechar o app com validação de assinatura e cópia da versão anterior.
 - Teste opcional de transferência de 100 GB com retomada por HTTP e verificação de integridade por SHA-256.
-
-## [3.0.0]
-
 - Interface GLXV no app Windows e no site de download. Arquivos, pastas ZIP, histórico local e atalhos do Explorer.
 - Modos Internet e rede local. Removidos P2P, sinalização e provedores simulados.
 - Processo cloudflared sem console, validação HTTPS, reconexão e cancelamento.

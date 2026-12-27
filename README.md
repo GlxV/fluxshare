@@ -1,4 +1,4 @@
-# FluxShare 3.1
+# FluxShare 3.0
 
 Aplicativo Windows da GLXV para compartilhar arquivos e pastas por link. O destinatário usa o navegador. A versão 3 remove as salas P2P, WebRTC, QUIC do app e o servidor de sinalização.
 
