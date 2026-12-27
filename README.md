@@ -2,6 +2,8 @@
 
 Aplicativo Windows da GLXV para compartilhar arquivos e pastas por link. O destinatário usa o navegador. A versão 3 remove as salas P2P, WebRTC, QUIC do app e o servidor de sinalização.
 
+[Baixar para Windows](https://github.com/GlxV/fluxshare/releases/latest) · [Histórico de versões](CHANGELOG.md)
+
 ## Uso
 
 1. Escolha arquivos, selecione uma pasta ou arraste itens para a janela. Cada pasta vira um ZIP temporário. Reserve espaço local para os arquivos preparados.
@@ -14,9 +16,9 @@ Aplicativo Windows da GLXV para compartilhar arquivos e pastas por link. O desti
 
 Em Ajustes, selecione Português (Brasil) ou English. A preferência é local. A página de download acompanha o idioma do navegador do destinatário, em inglês para `en` ou em português por padrão.
 
-O modo Internet consulta a release estável do [cloudflared](https://github.com/cloudflare/cloudflared/releases) para Windows x64 uma vez por processo. Confere o SHA-256 informado pelo GitHub antes de reutilizar o executável no PATH ou no cache. Se necessário, baixa a versão validada em `%LOCALAPPDATA%\FluxShare\bin` sem mudar o PATH ou instalar serviços. Quando a consulta falha ou a versão não é mais recente, usa a versão e o hash fixados no aplicativo. Rede local funciona sem o componente.
+No modo Internet, o FluxShare baixa e verifica o cloudflared quando necessário. O modo Rede local funciona sem esse componente.
 
-O app verifica a release pública de [GlxV/fluxshare](https://github.com/GlxV/fluxshare/releases) na abertura e a cada 12 horas. Só aceita versões estáveis superiores com assinatura válida. A instalação ocorre na saída, depois de encerrar o compartilhamento, e requer permissão para gravar na pasta do executável. A versão anterior fica na mesma pasta como `.FluxShare-VERSÃO.previous`. Desmarcar a atualização automática em Ajustes cancela a instalação pendente. A busca manual também prepara a atualização para a saída.
+O app procura [novas versões](https://github.com/GlxV/fluxshare/releases) ao abrir e a cada 12 horas. Ele verifica a assinatura da atualização e instala a nova versão ao fechar. Você pode desativar as atualizações automáticas em Ajustes.
 
 ## O que os indicadores medem
 
